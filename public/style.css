@@ -206,15 +206,55 @@ canvas {
   outline-color: var(--gold);
   outline-offset: -2px;
 }
-.mast-more .sound {
+.more-menu {
   position: absolute;
   z-index: 1;
   top: 100%;
   right: 0;
-  padding: 0 10px;
+  display: grid;
+  padding: 0 8px;
   border: 1px solid #ba8950;
   border-radius: 5px;
   background: #22392f;
+  white-space: nowrap;
+}
+.more-menu .sound {
+  padding: 0 6px;
+  font-size: 12px;
+}
+.parts-legend {
+  width: min(360px, calc(100% - 28px));
+  max-height: calc(100% - 28px);
+  margin: auto;
+  padding: 14px;
+  border: 1px solid #ba8950;
+  border-radius: 8px;
+  background: #faebc6;
+  color: var(--ink);
+}
+.parts-legend::backdrop {
+  background: #14241bcc;
+}
+.parts-legend h2 {
+  font-size: 19px;
+}
+.parts-legend ul {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 14px;
+  padding: 0;
+  list-style: none;
+}
+.parts-legend li {
+  display: grid;
+  grid-template-columns: 24px 82px 1fr;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+}
+#inline-play {
+  min-width: 136px;
+  align-self: center;
 }
 
 main {
@@ -579,9 +619,12 @@ h1 {
 }
 .board {
   /* The 10-column hit grid is 81.92% of the art. */
-  width: 490px;
+  width: clamp(300px, 100%, 490px);
   margin: 0 auto;
   position: relative;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .board-scroll-hint {
   color: var(--muted);
@@ -611,8 +654,6 @@ h1 {
 }
 .cell[data-fitted] {
   cursor: grab;
-  touch-action: none;
-  user-select: none;
 }
 .cell:focus-visible {
   z-index: 1;
@@ -740,15 +781,25 @@ h1 {
   font: 750 11px / 1.1 var(--body);
   white-space: nowrap;
   touch-action: none;
+  -webkit-user-select: none;
   user-select: none;
   transition:
     background 0.14s ease,
     box-shadow 0.14s,
     transform 0.14s;
 }
+.token-illustration {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .token canvas {
-  width: 37px;
-  margin: 0 auto;
+  width: 33px;
+}
+.part-glyph {
+  color: #315b46;
+  font: 800 13px / 1 var(--body);
+  white-space: nowrap;
 }
 .token[aria-pressed='true'] {
   background: #dae5bd;

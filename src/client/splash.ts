@@ -14,7 +14,7 @@ const formatter = new Intl.DateTimeFormat('en-US', {
 async function refresh() {
   const stats = element('feed-stats')
   try {
-    const {date, community, open, signedIn, played, twist} = await getPreview()
+    const {date, community, open, twist} = await getPreview()
     const formatted = `${formatter.format(dayStart(date))} UTC`
     const time = element<HTMLTimeElement>('feed-date')
     time.dateTime = date
@@ -35,18 +35,13 @@ async function refresh() {
         ? 'Be one of the first builders today.'
         : ''
     note.hidden = !note.textContent
-
-    element('feed-action').textContent = played
-      ? 'See your bench card'
-      : open && signedIn
-        ? 'Build your bench'
-        : 'Watch the relay'
   } catch {
     stats.textContent = 'Live workshop stats are unavailable.'
   }
 }
 
 element<HTMLButtonElement>('feed-open').addEventListener('click', event => {
+  event.stopPropagation()
   requestExpandedMode(event, 'game', {title: 'Relay Machine'})
 })
 new ResizeObserver(() => drawCover(canvas)).observe(canvas)

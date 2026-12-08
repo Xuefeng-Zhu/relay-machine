@@ -12,7 +12,10 @@
     <script type="module" src="./game.js"></script>
   </head>
   <body>
-    <div class="machine">
+    <button class="button primary" id="inline-play" type="button" hidden>
+      Play
+    </button>
+    <div class="machine" id="workshop" hidden>
       <header class="mast">
         <div class="mast-mark">
           <span class="maker" aria-hidden="true"
@@ -22,16 +25,21 @@
         </div>
         <details class="mast-more" id="more">
           <summary aria-label="More options">···</summary>
-          <button
-            class="sound"
-            id="sound"
-            type="button"
-            aria-pressed="true"
-            aria-label="Sound"
-          >
-            <span aria-hidden="true">♫</span
-            ><span id="sound-label" aria-hidden="true">Sound on</span>
-          </button>
+          <div class="more-menu">
+            <button
+              class="sound"
+              id="sound"
+              type="button"
+              aria-pressed="true"
+              aria-label="Sound"
+            >
+              <span aria-hidden="true">♫</span
+              ><span id="sound-label" aria-hidden="true">Sound on</span>
+            </button>
+            <button class="sound" id="parts-help" type="button">
+              How parts move the marble
+            </button>
+          </div>
         </details>
       </header>
 
@@ -202,7 +210,7 @@
               </div>
             </div>
             <p class="board-scroll-hint" id="board-scroll-hint" hidden>
-              Scroll board ↔
+              Drag empty squares to scroll ↔
             </p>
             <div class="ports">
               <span
@@ -343,9 +351,14 @@
                   <p id="reset-time">Midnight UTC</p>
                 </div>
                 <time id="countdown" role="timer" aria-live="off"></time>
-                <a id="new-puzzle" class="text-button" href="./" hidden
-                  >Open it ↗</a
+                <button
+                  id="new-puzzle"
+                  class="text-button"
+                  type="button"
+                  hidden
                 >
+                  Open it ↗
+                </button>
               </div>
               <button id="share" class="button primary wide" type="button">
                 <span id="share-label">Share to comments</span>
@@ -380,5 +393,16 @@
         </section>
       </main>
     </div>
+    <dialog
+      class="parts-legend"
+      id="parts-legend"
+      aria-labelledby="parts-legend-title"
+    >
+      <h2 id="parts-legend-title">How parts move the marble</h2>
+      <ul id="part-effects"></ul>
+      <form method="dialog">
+        <button class="button secondary" type="submit">Close</button>
+      </form>
+    </dialog>
   </body>
 </html>

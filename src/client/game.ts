@@ -1,4 +1,9 @@
-import {navigateTo, showLoginPrompt} from '@devvit/web/client'
+import {
+  getWebViewMode,
+  navigateTo,
+  requestExpandedMode,
+  showLoginPrompt,
+} from '@devvit/web/client'
 import {
   dayCount,
   dayStart,
@@ -45,12 +50,13 @@ import {
 type BoardCell = BenchCell & {button: HTMLButtonElement}
 type DragSource =
   | {kind: 'tray'; type: PartType}
-  | {kind: 'board'; part: Placement}
+  | {kind: 'board'; cell: BoardCell; part: Placement | undefined}
 type Drag = Cell & {
   id: number
   button: HTMLButtonElement
   source: DragSource
   active: boolean
+  scrollLeft: number
 }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -65,6 +71,14 @@ const cells: BoardCell[] = []
 const soundKey = 'relay:sound'
 const fittedKey = 'relay:first-part'
 const moveHint = 'Tap a square or drag to move it.'
+const legendParts: PartType[] = ['lift', 'drop', 'spring', 'fan', 'peg']
+const partGlyphs: Record<PartType, string> = {
+  lift: '↗',
+  drop: '↘',
+  spring: '↑²',
+  fan: '↘»',
+  peg: '→·',
+}
 
 let today: Today
 let machines: Promise<{opening: Replay; alternate: Replay | null}> | undefined
@@ -82,7 +96,9 @@ let guide: BoardCell | null
 let preview: BoardCell | null
 let editing: Placement | null
 let drag: Drag | null
-let draggedButton: HTMLButtonElement | null
+let partLabelTimer = 0
+let intro: {attempt: BoardRun; marbleAt: number | null} | null
+let introDate: string | undefined
 let snap: Snap | null
 let run: BoardRun | null
 let busy = false
@@ -120,6 +136,7 @@ try {
 
 function show(id: string, focus = true) {
   cancelAnimationFrame(animation)
+  intro = null
   clearInterval(countdownInterval)
   clearTimeout(replayTimer)
   $<HTMLDetailsElement>('more').open = false
@@ -137,11 +154,39 @@ function canBuild() {
 function openBench(focus = true) {
   show('play', focus)
   message(
-    guide
-      ? 'Tap the outlined square to fit a part.'
-      : 'Guide the marble to the bell.',
+    `Marbles roll right along their row until a part or draft turns them. ${guide ? 'Tap the outline to fit a part.' : 'Guide the marble to the bell.'}`,
   )
+  startGhostRun()
   updateBench()
+}
+
+function startGhostRun() {
+  const {date, puzzle} = today
+  const key = `relay:ghost-seen:${date}`
+  if (introDate === date || hasFlag(key)) return
+  introDate = date
+  setFlag(key)
+  const demo = {
+    attempt: simulate(puzzle, []),
+    marbleAt: reducedMotion.matches ? null : 0,
+  }
+  intro = demo
+  if (demo.marbleAt === null) return
+
+  let started: number | undefined
+  function frame(now: number) {
+    if (intro !== demo || demo.marbleAt === null) return
+    started ??= now
+    const elapsed = now - started
+    if (elapsed >= 2000) intro = null
+    else {
+      demo.marbleAt =
+        Math.min(1, elapsed / 1600) * (demo.attempt.trace.length - 1)
+      animation = requestAnimationFrame(frame)
+    }
+    drawIdleBench()
+  }
+  animation = requestAnimationFrame(frame)
 }
 
 function activateSound() {
@@ -421,26 +466,38 @@ function canPlace(cell: BoardCell | null): cell is BoardCell {
 
 function drawIdleBench() {
   if (busy || screen !== 'play') return
-  const lifted =
-    drag?.active && drag.source.kind === 'board' && drag.source.part === editing
-      ? editing
-      : null
   const target = drag?.active ? preview : (preview ?? guide)
-  const type = lifted?.type ?? selected
+  const type = editing?.type ?? selected
+  const validTarget = editing ? isEmptyCell(layout, target) : canPlace(target)
   const ghost =
-    type &&
-    (lifted || layout.length < PART_LIMIT) &&
-    isEmptyCell(layout, target)
+    !intro && type && target && validTarget
       ? {x: target.x, y: target.y, type}
       : null
+  const moving =
+    drag?.active && drag.source.kind === 'board' && drag.source.part === editing
+  const lifted = ghost || moving ? editing : null
+  const prediction = ghost
+    ? simulate(today.puzzle, [
+        ...layout.filter(part => part !== editing),
+        ghost,
+      ])
+    : !run && layout.length
+      ? simulate(today.puzzle, layout)
+      : null
+  const shownRun = ghost ? null : run
   drawBoard(
     $<HTMLCanvasElement>('board-canvas'),
     today.puzzle,
     layout,
-    run,
-    run ? run.trace.length - 1 : 0,
+    shownRun,
+    shownRun ? shownRun.trace.length - 1 : 0,
     1,
-    {ghost, lifted, snap},
+    {
+      ghost,
+      lifted,
+      snap,
+      preview: intro ?? (prediction && {attempt: prediction, marbleAt: null}),
+    },
   )
 }
 
@@ -501,7 +558,7 @@ function updateBench() {
 function showPreview(cell: BoardCell | null) {
   if (preview === cell) return
   preview = cell
-  if (selected || drag?.active) drawIdleBench()
+  if (selected || editing || drag?.active) drawIdleBench()
 }
 
 function landPart(part: Placement, keepEditing = false) {
@@ -567,6 +624,7 @@ function moveTo(cell: BoardCell | null) {
 
 function place(cell: BoardCell, focusEditor = false) {
   if (busy) return
+  intro = null
   activateSound()
   setCellFocus(cell)
   if (cell.fixed) {
@@ -592,19 +650,29 @@ function place(cell: BoardCell, focusEditor = false) {
 }
 
 function selectPart(type: PartType) {
+  intro = null
   activateSound()
   selected = type
   editing = null
   updateBench()
-  message(`${partHint(type)}.${guide ? ' Try the outline.' : ''}`)
+  message(`${partEffect(type).hint}.${guide ? ' Try the outline.' : ''}`)
 }
 
-function partHint(type: PartType) {
-  const twist = today.puzzle.twist?.kind
-  if (type === 'spring' && twist === 'double-spring') return 'Up three rows'
+function partEffect(type: PartType) {
+  const twist = today?.puzzle.twist?.kind
+  if (type === 'spring' && twist === 'double-spring')
+    return {glyph: '↑³', hint: 'Up three rows'}
   if (type === 'fan' && twist === 'slick-rails')
-    return 'Down two rows, then extra fast'
-  return PARTS[type].hint
+    return {glyph: partGlyphs.fan, hint: 'Down two rows, then extra fast'}
+  return {glyph: partGlyphs[type], hint: PARTS[type].hint}
+}
+
+function glyphLabel(glyph: string) {
+  const label = document.createElement('span')
+  label.className = 'part-glyph'
+  label.setAttribute('aria-hidden', 'true')
+  label.textContent = glyph
+  return label
 }
 
 function dragCell(x: number, y: number) {
@@ -636,8 +704,12 @@ function startDrag(
   button: HTMLButtonElement,
   source: DragSource,
 ) {
+  event.preventDefault()
+  event.stopPropagation()
   if (busy || drag || !event.isPrimary || event.button !== 0) return
+  button.setPointerCapture(event.pointerId)
   activateSound()
+  intro = null
   drag = {
     id: event.pointerId,
     x: event.clientX,
@@ -645,48 +717,71 @@ function startDrag(
     button,
     source,
     active: false,
+    scrollLeft: $('board-scroll').scrollLeft,
+  }
+  if (event.pointerType === 'mouse') button.focus({preventScroll: true})
+  preview = source.kind === 'board' ? source.cell : null
+  drawIdleBench()
+  if (source.kind === 'tray' && event.pointerType !== 'mouse') {
+    partLabelTimer = window.setTimeout(
+      () => message(`${partEffect(source.type).hint}.`),
+      450,
+    )
   }
 }
 
 function moveDrag(event: PointerEvent) {
   if (event.pointerId !== drag?.id || busy || screen !== 'play') return
-  if (
-    !drag.active &&
-    Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 7
-  ) {
-    if (drag.source.kind === 'board' && !layout.includes(drag.source.part)) {
-      drag = null
-      return
-    }
+  event.stopPropagation()
+  const {clientX, clientY} = event
+  const {source} = drag
+  if (!drag.active) {
+    if (Math.hypot(clientX - drag.x, clientY - drag.y) <= 7) return
+    clearTimeout(partLabelTimer)
     drag.active = true
-    drag.button.setPointerCapture(event.pointerId)
-    if (drag.source.kind === 'tray') selectPart(drag.source.type)
-    else {
-      const {part} = drag.source
-      setCellFocus(cellAt(part.x, part.y))
-      editPart(part)
+    if (source.kind === 'tray') selectPart(source.type)
+    else if (source.part && layout.includes(source.part)) {
+      setCellFocus(source.cell)
+      editPart(source.part)
     }
   }
-  if (drag.active) {
-    const {clientX, clientY} = event
-    showPreview(dragCell(clientX, clientY))
-    panBoard(clientX, clientY)
+  if (source.kind === 'board' && !source.part) {
+    showPreview(null)
+    $('board-scroll').scrollLeft = drag.scrollLeft + drag.x - clientX
+    return
   }
+  showPreview(dragCell(clientX, clientY))
+  panBoard(clientX, clientY)
 }
 
 function endDrag(event: PointerEvent) {
   if (event.pointerId !== drag?.id) return
+  event.stopPropagation()
   const {active, button, source} = drag
   drag = null
+  clearTimeout(partLabelTimer)
   cancelAnimationFrame(panFrame)
-  if (!active) return
-  draggedButton = button
   const cell =
     event.type === 'pointerup' ? dragCell(event.clientX, event.clientY) : null
-  if (source.kind === 'board' && source.part === editing && moveTo(cell)) return
-  if (source.kind === 'tray' && selected === source.type && canPlace(cell)) {
-    place(cell)
-    return
+  if (!busy && event.type === 'pointerup') {
+    if (!active) {
+      if (source.kind === 'board' && source.cell === cell) place(cell)
+      else if (
+        source.kind === 'tray' &&
+        !button.disabled &&
+        button.contains(document.elementFromPoint(event.clientX, event.clientY))
+      )
+        selectPart(source.type)
+    } else if (source.kind === 'board' && source.part === editing) {
+      if (moveTo(cell)) return
+    } else if (
+      source.kind === 'tray' &&
+      selected === source.type &&
+      canPlace(cell)
+    ) {
+      place(cell)
+      return
+    }
   }
   preview = null
   drawIdleBench()
@@ -711,18 +806,25 @@ function initBench() {
       const cell = {x, y, fixed, button}
       cells.push(cell)
       button.addEventListener('click', event => {
-        if (event.detail && button === draggedButton) return
-        place(cell, event.detail === 0)
+        event.stopPropagation()
+        if (event.detail === 0) place(cell, true)
       })
       button.addEventListener('pointerdown', event => {
-        const part = partAt(layout, cell)
-        if (part) startDrag(event, button, {kind: 'board', part})
+        startDrag(event, button, {
+          kind: 'board',
+          cell,
+          part: partAt(layout, cell),
+        })
       })
       button.addEventListener('pointerenter', event => {
-        if (event.pointerType === 'mouse' && !drag?.active) showPreview(cell)
+        if (event.pointerType === 'mouse' && !drag) showPreview(cell)
       })
       button.addEventListener('focus', () => {
-        if (!drag?.active && button.matches(':focus-visible')) showPreview(cell)
+        if (!drag && button.matches(':focus-visible')) {
+          intro = null
+          preview = cell
+          drawIdleBench()
+        }
       })
       $('board-cells').append(button)
     }
@@ -752,50 +854,58 @@ function initBench() {
   for (const type of tray) {
     const {name} = PARTS[type]
     const outOfStock = twist?.kind === 'short-tray' && twist.part === type
-    const hint = outOfStock ? 'Out of stock today' : partHint(type)
+    const {glyph, hint} = partEffect(type)
     const token = document.createElement('button')
     token.type = 'button'
     token.className = 'token'
     token.title = hint
-    token.setAttribute('aria-label', `${name}, ${hint}`)
+    token.setAttribute(
+      'aria-label',
+      `${name}, ${hint}${outOfStock ? '. Out of stock today.' : ''}`,
+    )
     const icon = document.createElement('canvas')
     icon.width = 88
     icon.height = 72
     icon.setAttribute('aria-hidden', 'true')
-    token.append(icon, document.createTextNode(name))
+    const illustration = document.createElement('span')
+    illustration.className = 'token-illustration'
+    illustration.append(icon, glyphLabel(glyph))
+    token.append(illustration, document.createTextNode(name))
     $('tray').append(token)
     drawPart(icon, type)
     if (outOfStock) {
       token.disabled = true
       token.classList.add('out-of-stock')
       const note = document.createElement('small')
-      note.textContent = hint
+      note.textContent = 'Out of stock today'
       token.append(note)
       continue
     }
     tokens.set(type, token)
     token.addEventListener('click', event => {
-      if (event.detail && token === draggedButton) return
-      selectPart(type)
+      event.stopPropagation()
+      if (event.detail === 0) selectPart(type)
     })
     token.addEventListener('pointerdown', event =>
       startDrag(event, token, {kind: 'tray', type}),
     )
   }
-  window.addEventListener(
-    'pointerdown',
-    () => {
-      draggedButton = null
-    },
-    {capture: true},
-  )
-  window.addEventListener('pointermove', moveDrag)
-  window.addEventListener('pointerup', endDrag)
-  window.addEventListener('pointercancel', endDrag)
-  window.addEventListener('lostpointercapture', event => {
-    if (event.target === drag?.button) endDrag(event)
-  })
+  // Pointer capture keeps releases in the workshop. Pointer clicks may still
+  // follow, so the click handlers above only handle keyboard activation.
+  $('play').addEventListener('pointermove', moveDrag)
+  $('play').addEventListener('pointerup', endDrag)
+  $('play').addEventListener('pointercancel', endDrag)
+  $('play').addEventListener('lostpointercapture', endDrag)
+  for (const id of ['board', 'tray']) {
+    $(id).addEventListener('touchstart', blockNativeGesture, {passive: false})
+    $(id).addEventListener('contextmenu', blockNativeGesture)
+  }
   selected = puzzle.tray[0] ?? null
+}
+
+function blockNativeGesture(event: Event) {
+  event.preventDefault()
+  event.stopPropagation()
 }
 
 function closeEditor() {
@@ -822,6 +932,7 @@ function runMessage(attempt: BoardRun) {
 
 function playTest() {
   if (busy) return
+  intro = null
   activateSound()
   busy = true
   editing = null
@@ -913,9 +1024,7 @@ function renderNextPost() {
     : 'Opening the next puzzle…'
   $('reset-time').hidden = true
   $('countdown').hidden = true
-  const link = $<HTMLAnchorElement>('new-puzzle')
-  link.hidden = !nextUrl
-  if (nextUrl) link.href = nextUrl
+  $('new-puzzle').hidden = !nextUrl
 }
 
 function updateCountdown() {
@@ -1132,6 +1241,10 @@ new ResizeObserver(() => {
 }).observe(boardScroll)
 reducedMotion.addEventListener('change', () => {
   if (screen === 'replay' && reducedMotion.matches) playReplay(false)
+  if (intro && reducedMotion.matches) {
+    intro.marbleAt = null
+    drawIdleBench()
+  }
 })
 $('skip').addEventListener('click', () => {
   activateSound()
@@ -1246,8 +1359,7 @@ async function openNextEdition() {
       'Today’s workshop is opening. Try again in a moment.'
 }
 
-$('new-puzzle').addEventListener('click', event => {
-  event.preventDefault()
+$('new-puzzle').addEventListener('click', () => {
   if (nextUrl) navigateTo(nextUrl)
 })
 
@@ -1303,4 +1415,49 @@ async function openWorkshop() {
 }
 
 $('retry-workshop').addEventListener('click', () => void openWorkshop())
-void openWorkshop()
+
+const legend = $<HTMLDialogElement>('parts-legend')
+$('parts-help').addEventListener('click', () => {
+  intro = null
+  drawIdleBench()
+  $('part-effects').replaceChildren(
+    ...legendParts.map(type => {
+      const {glyph, hint} = partEffect(type)
+      return legendRow(glyph, PARTS[type].name, hint)
+    }),
+    legendRow('■', 'Fixed post', 'Stops the marble'),
+  )
+  legend.showModal()
+})
+legend.addEventListener('close', () => {
+  $<HTMLDetailsElement>('more').open = false
+  $('more').querySelector('summary')?.focus()
+})
+
+function legendRow(glyph: string, name: string, hint: string) {
+  const row = document.createElement('li')
+  const label = document.createElement('strong')
+  label.textContent = name
+  row.append(glyphLabel(glyph), label, document.createTextNode(hint))
+  return row
+}
+
+$<HTMLButtonElement>('inline-play').addEventListener('click', event => {
+  event.stopPropagation()
+  requestExpandedMode(event, 'game', {title: 'Relay Machine'})
+})
+
+let workshopOpened = false
+function syncViewMode() {
+  const expanded = getWebViewMode() === 'expanded'
+  $('inline-play').hidden = expanded
+  $('workshop').hidden = !expanded
+  if (!expanded && legend.open) legend.close()
+  if (expanded && !workshopOpened) {
+    workshopOpened = true
+    void openWorkshop()
+  }
+}
+
+window.addEventListener('focus', syncViewMode)
+syncViewMode()

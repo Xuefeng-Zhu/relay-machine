@@ -17,6 +17,7 @@ type Point = [number, number]
 type Frame = Cell & {index: number; hit?: TraceStep['hit']; cell?: TraceStep}
 export type BoardRun = ReturnType<typeof simulate>
 export type Snap = {part: Placement; progress: number}
+type BoardPreview = {attempt: BoardRun; marbleAt: number | null}
 export type Replay = ReplayMachine & {traces: TraceStep[][]; frames: Frame[]}
 export type ReplayDrawOptions = {finishAge?: number; viewIndex?: number}
 
@@ -546,11 +547,13 @@ export function drawBoard(
     ghost,
     lifted,
     snap,
+    preview,
     sparkAge = 1.2,
   }: {
     ghost?: Placement | null
     lifted?: Placement | null
     snap?: Snap | null
+    preview?: BoardPreview | null
     sparkAge?: number
   } = {},
 ) {
@@ -756,6 +759,53 @@ export function drawBoard(
       wobble + 0.18 * landing,
     )
     if (part === lifted) ctx.restore()
+  }
+
+  if (preview) {
+    const {attempt, marbleAt} = preview
+    const points = attempt.trace.map((_, index): Point => {
+      const {x, y} = map(tracePoint(attempt.trace, index))
+      return [x, y]
+    })
+    const end = points.at(-1)
+    const color = attempt.status === 'passed' ? '#285946' : '#793d2d'
+    ctx.save()
+    ctx.setLineDash([0.2, 4])
+    path(ctx, points, '#fff2cc', 3.8)
+    path(ctx, points, color, 1.8)
+    ctx.restore()
+    if (end) {
+      const [x, y] = end
+      circle(ctx, x, y, 4.3, '#fff2cc', color)
+      if (attempt.status !== 'passed') {
+        path(
+          ctx,
+          [
+            [x - 2, y - 2],
+            [x + 2, y + 2],
+          ],
+          color,
+          1.2,
+        )
+        path(
+          ctx,
+          [
+            [x + 2, y - 2],
+            [x - 2, y + 2],
+          ],
+          color,
+          1.2,
+        )
+      }
+    }
+    if (marbleAt !== null) {
+      const point = map(tracePoint(attempt.trace, marbleAt))
+      ctx.save()
+      ctx.globalAlpha = 0.53
+      marble(ctx, point.x, point.y, 7)
+      ctx.restore()
+      return
+    }
   }
 
   const point = run
