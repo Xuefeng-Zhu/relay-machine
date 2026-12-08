@@ -18,7 +18,12 @@ import {
   shareText,
   type Today,
 } from '../shared/api.ts'
-import {findSolutions, generatePuzzle} from '../shared/machine.ts'
+import {
+  findSolutions,
+  generatePuzzle,
+  shiftDate,
+  twistText,
+} from '../shared/machine.ts'
 import {initialEdition} from './db.ts'
 import {onReq} from './server.ts'
 
@@ -418,6 +423,53 @@ test('a quiet day keeps its real replay available alongside the workshop demo', 
   assert.equal(replay.alternate?.demo, false)
   assert.deepEqual(replay.alternate?.passing, [{builder: 'Alice', layout}])
   assert.equal(replay.alternate?.ownIndex, 0)
+})
+
+test('validates the golden exit and carries the badge and edition twist into sharing and replay', async () => {
+  const goldenDate = '2026-12-11'
+  mock.timers.setTime(Date.parse(goldenDate))
+  await install()
+  const {puzzle}: Today = await (
+    await request(Endpoint.Today, {post: yesterdayPost})
+  ).json()
+  assert.equal(puzzle.twist?.kind, 'golden-bell')
+  const twist = puzzle.twist
+  const preview: Preview = await (
+    await request(Endpoint.Preview, {post: yesterdayPost})
+  ).json()
+  assert.deepEqual(preview.twist, twist)
+  const layout = findSolutions({
+    ...puzzle,
+    twist: undefined,
+    exit: {row: twist.row},
+  })[0]
+  assert.ok(layout)
+  const response: ResultResponse = await (await commit('Alice', layout)).json()
+  assert.equal(response.result.status, 'passed')
+  assert.equal(response.result.golden, true)
+  assert.equal(response.result.streak, 1)
+  const share = await request(Endpoint.Share, {
+    post: yesterdayPost,
+    user: 'Alice',
+    method: 'POST',
+  })
+  assert.deepEqual(await share.json(), {status: 'posted'})
+  const comment = comments[1]
+  assert.ok(comment && 'text' in comment)
+  assert.ok(comment.text.includes(twistText(twist)))
+  assert.ok(comment.text.includes('★ Golden'))
+
+  const nextDate = shiftDate(goldenDate, 1)
+  mock.timers.setTime(Date.parse(nextDate))
+  await request(Endpoint.Daily, {method: 'POST'})
+  const replay: ReplayResponse = await (
+    await request(Endpoint.Replay, {post: todayPost, user: 'Alice'})
+  ).json()
+  assert.deepEqual(replay.alternate?.puzzle, puzzle)
+  assert.deepEqual(replay.alternate?.passing, [
+    {builder: 'Alice', layout, golden: true},
+  ])
+  assert.notEqual(generatePuzzle(nextDate).twist?.kind, twist.kind)
 })
 
 test('sharing replies to the stickied thread as the player and handles app fallback', async () => {

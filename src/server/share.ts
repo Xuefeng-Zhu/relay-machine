@@ -55,7 +55,7 @@ export async function postReceipt(
   try {
     const thread = await getScoreThread(postId)
     if (!thread) return {status: 'copy'}
-    const text = shareText(receipt.date, receipt.result)
+    const text = shareText(receipt.date, receipt.result, receipt.twist)
     const comment = await reddit.submitComment({
       id: thread,
       text,

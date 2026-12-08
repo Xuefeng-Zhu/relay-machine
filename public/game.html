@@ -31,6 +31,7 @@
           ><span id="sound-label" aria-hidden="true">Sound on</span>
         </button>
       </header>
+      <p class="twist-chip workshop-twist" id="workshop-twist" hidden></p>
 
       <main id="workshop-main">
         <section class="screen loading" id="loading" aria-live="polite">
@@ -56,6 +57,7 @@
               <span id="replay-title-label">Yesterday’s machine</span
               ><span class="period">.</span>
             </h1>
+            <p class="twist-chip" id="replay-twist" hidden></p>
           </div>
           <figure class="replay-frame" id="replay-frame">
             <canvas
@@ -76,7 +78,12 @@
                 <span class="eyebrow" id="replay-count"></span
                 ><strong id="replay-name"></strong>
               </div>
-              <span class="replay-you" id="replay-you" hidden>You</span>
+              <div class="replay-badges">
+                <span class="golden-badge" id="replay-golden" hidden
+                  >★ Golden</span
+                >
+                <span class="replay-you" id="replay-you" hidden>You</span>
+              </div>
             </figcaption>
           </figure>
           <div class="replay-reading">
@@ -284,6 +291,12 @@
                 aria-hidden="true"
               ></canvas>
               <p id="tomorrow-slot"></p>
+              <div class="receipt-twist">
+                <p class="twist-chip" id="result-twist" hidden></p>
+                <span class="golden-badge" id="result-golden" hidden
+                  >★ Golden</span
+                >
+              </div>
             </header>
             <div class="receipt-build">
               <figure class="bench-preview">

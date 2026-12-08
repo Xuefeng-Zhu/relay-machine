@@ -2,12 +2,14 @@ import type {ReplayMachine} from '../shared/api.ts'
 import {
   type Cell,
   COLS,
+  nearestExitRow,
   type PartType,
   type Placement,
   type Puzzle,
   ROWS,
   simulate,
   type TraceStep,
+  type Twist,
 } from '../shared/machine.ts'
 
 type Ink = string | CanvasGradient | null
@@ -493,6 +495,46 @@ function sparks(
   ctx.restore()
 }
 
+function drawTwistRails(
+  ctx: CanvasRenderingContext2D,
+  twist: Twist | undefined,
+  left: number,
+  top: number,
+  size: number,
+) {
+  if (twist?.kind === 'updraft' || twist?.kind === 'downdraft') {
+    const x = left + twist.column * size
+    const rise = twist.kind === 'updraft' ? -1 : 1
+    const air = ctx.createLinearGradient(x, 0, x + size, 0)
+    air.addColorStop(0, '#519e9500')
+    air.addColorStop(0.5, '#519e9560')
+    air.addColorStop(1, '#519e9500')
+    rect(ctx, x, top, size, ROWS * size, 0, air)
+    for (let row = 0; row < ROWS; row++) {
+      const y = top + (row + 0.5) * size
+      path(
+        ctx,
+        [
+          [x + 0.25 * size, y - rise * size * 0.08],
+          [x + 0.5 * size, y + rise * size * 0.13],
+          [x + 0.75 * size, y - rise * size * 0.08],
+        ],
+        '#2f6f65a0',
+        size * 0.055,
+      )
+    }
+  } else if (twist?.kind === 'slick-rails') {
+    for (let row = 0; row < ROWS; row++) {
+      const y = top + (row + 0.6) * size
+      const shine = ctx.createLinearGradient(left, 0, left + COLS * size, 0)
+      shine.addColorStop(0, '#fdf5da00')
+      shine.addColorStop(0.4, '#fff9e8')
+      shine.addColorStop(1, '#fff9e800')
+      rect(ctx, left, y, COLS * size, size * 0.16, 0, shine)
+    }
+  }
+}
+
 export function drawBoard(
   canvas: HTMLCanvasElement,
   puzzle: Puzzle,
@@ -520,7 +562,7 @@ export function drawBoard(
     x: left + (x + 0.5) * size,
     y: top + (y + 0.5) * size,
   })
-  const complete = run && time >= run.ticks
+  const complete = run && time >= run.trace.length - 1
   const passed = complete && run.status === 'passed'
 
   rect(ctx, 2, 6, 350, 270, 12, '#402c27')
@@ -557,6 +599,7 @@ export function drawBoard(
     3,
     gradient(ctx, top, 232, '#f9e7bf', '#edd4a5'),
   )
+  drawTwistRails(ctx, puzzle.twist, left, top, size)
 
   for (let x = 0; x < COLS; x++) {
     const cx = left + (x + 0.5) * size
@@ -605,7 +648,9 @@ export function drawBoard(
 
   for (const x of [16, 338]) for (const y of [15, 258]) rivet(ctx, x, y)
   const entry = map({x: -1, y: puzzle.entry.row})
-  const exit = map({x: COLS, y: puzzle.exit.row})
+  const finish = run?.trace.at(-1)
+  const exitRow = nearestExitRow(puzzle, finish?.y ?? puzzle.exit.row)
+  const exit = map({x: COLS, y: exitRow})
   rect(ctx, 3, entry.y - 10, 31, 20, 5, '#3a5545', '#23372d', 1.2)
   path(
     ctx,
@@ -617,24 +662,36 @@ export function drawBoard(
     '#e8d997',
     1.7,
   )
-  rect(
-    ctx,
-    320,
-    exit.y - 10,
-    31,
-    20,
-    5,
-    passed ? '#f8dd91' : '#73502d',
-    '#503d2b',
-    1.2,
-  )
-  bell(
-    ctx,
-    exit.x + 1,
-    exit.y - 0.5,
-    0.61,
-    passed ? Math.sin(hitAge * 30) * 0.24 * Math.max(0, 1 - hitAge) : 0,
-  )
+  function drawExit(row: number, golden = false) {
+    const port = map({x: COLS, y: row})
+    const rung = passed && row === exitRow
+    rect(
+      ctx,
+      320,
+      port.y - 10,
+      31,
+      20,
+      5,
+      rung ? '#f8dd91' : golden ? '#ffe39a' : '#73502d',
+      '#503d2b',
+      1.2,
+    )
+    bell(
+      ctx,
+      port.x + (golden ? -3 : 1),
+      port.y - 0.5,
+      0.61,
+      rung ? Math.sin(hitAge * 30) * 0.24 * Math.max(0, 1 - hitAge) : 0,
+    )
+    if (golden) {
+      ctx.font = 'bold 10px sans-serif'
+      ctx.fillStyle = '#68401c'
+      ctx.textAlign = 'center'
+      ctx.fillText('★', port.x + 9, port.y + 3)
+    }
+  }
+  drawExit(puzzle.exit.row)
+  if (puzzle.twist?.kind === 'golden-bell') drawExit(puzzle.twist.row, true)
 
   for (const block of puzzle.blocks) {
     const point = map(block)
@@ -643,7 +700,7 @@ export function drawBoard(
 
   let hot
   if (run) {
-    const index = Math.min(Math.floor(time), run.ticks)
+    const index = Math.min(Math.floor(time), run.trace.length - 1)
     hot = run.trace
       .slice(Math.max(0, index - 2), index + 1)
       .reverse()
@@ -658,7 +715,6 @@ export function drawBoard(
     if (!complete) trail(ctx, trace.slice(-5), 7)
   }
 
-  const finish = run?.trace.at(-1)
   if (complete && run.status === 'missed' && finish) {
     const end = map(finish)
     const bracket: Point[] = [
@@ -888,9 +944,16 @@ function replaySegment(
       '#875f3d',
     )
     grain(ctx, base + 8, 87, 128, 106)
-    const trace =
-      replay.traces[index]?.filter(tick => tick.progress === 0) ?? []
-    const channel = trace.map(
+    drawTwistRails(
+      ctx,
+      puzzle.twist,
+      base + REPLAY_LEFT - STEP / 2,
+      REPLAY_TOP - STEP / 2,
+      STEP,
+    )
+    const trace = replay.traces[index] ?? []
+    const cells = trace.filter((tick, i) => tick.x !== trace[i - 1]?.x)
+    const channel = cells.map(
       (step): Point => [
         base + REPLAY_LEFT + step.x * STEP,
         REPLAY_TOP + step.y * STEP,
@@ -934,8 +997,17 @@ function replaySegment(
 
     const tail: Point = [
       base + REPLAY_LEFT + COLS * STEP,
-      REPLAY_TOP + puzzle.exit.row * STEP,
+      REPLAY_TOP + (trace.at(-1)?.y ?? puzzle.exit.row) * STEP,
     ]
+    if (puzzle.twist?.kind === 'golden-bell') {
+      const x = tail[0] - 3
+      const y = REPLAY_TOP + puzzle.twist.row * STEP - (piece.golden ? 7 : 0)
+      circle(ctx, x, y, 5, piece.golden ? '#ffe39a' : '#d9ae69', '#81562e')
+      ctx.font = 'bold 9px sans-serif'
+      ctx.textAlign = 'center'
+      ctx.fillStyle = '#68401c'
+      ctx.fillText('★', x, y + 3)
+    }
     const next: Point = [
       base + STRIDE + REPLAY_LEFT - STEP,
       REPLAY_TOP + puzzle.entry.row * STEP,

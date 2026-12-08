@@ -2,17 +2,25 @@
 export const COLS = 10
 export const ROWS = 8
 export const PART_LIMIT = 3
+export const TWIST_START = '2026-12-08'
 const CELL_TIME = 2
 
 export type PartType = 'lift' | 'drop' | 'spring' | 'fan' | 'peg'
 export type Cell = {x: number; y: number}
 export type Placement = Cell & {type: PartType}
+export type Twist =
+  | {kind: 'updraft' | 'downdraft'; column: number}
+  | {kind: 'slick-rails'}
+  | {kind: 'double-spring'}
+  | {kind: 'short-tray'; part: PartType}
+  | {kind: 'golden-bell'; row: number}
 export type Puzzle = {
   date: string
   entry: {row: number; speed: number}
   exit: {row: number}
   tray: PartType[]
   blocks: Cell[]
+  twist?: Twist
 }
 export type Outcome = 'passed' | 'missed' | 'fell' | 'blocked'
 export type TraceStep = Cell & {
@@ -51,6 +59,52 @@ export const PARTS: Record<PartType, Part> = {
   },
 }
 
+export function twistText(twist: Twist): string {
+  switch (twist.kind) {
+    case 'updraft':
+      return `Updraft at column ${twist.column + 1} · Up one row`
+    case 'downdraft':
+      return `Downdraft at column ${twist.column + 1} · Down one row`
+    case 'slick-rails':
+      return 'Slick rails · Fast start, fan boost'
+    case 'double-spring':
+      return 'Double spring · Up three rows'
+    case 'short-tray':
+      return `Short tray · No ${PARTS[twist.part].name.toLowerCase()}`
+    case 'golden-bell':
+      return `Golden bell · Bonus exit at row ${twist.row + 1}`
+  }
+}
+
+export function nearestExitRow(puzzle: Puzzle, row: number) {
+  const normal = puzzle.exit.row
+  const bonus = puzzle.twist?.kind === 'golden-bell' ? puzzle.twist.row : normal
+  return Math.abs(row - bonus) < Math.abs(row - normal) ? bonus : normal
+}
+
+function partDistance(type: PartType, twist?: Twist) {
+  return type === 'spring' && twist?.kind === 'double-spring'
+    ? 3
+    : PARTS[type].distance
+}
+
+function draftOffset(twist: Twist | undefined, from: number, to: number) {
+  if (
+    (twist?.kind === 'updraft' || twist?.kind === 'downdraft') &&
+    from < twist.column &&
+    twist.column <= to
+  )
+    return twist.kind === 'updraft' ? -1 : 1
+  return 0
+}
+
+function availableParts(puzzle: Puzzle) {
+  const {twist, tray} = puzzle
+  return twist?.kind === 'short-tray'
+    ? tray.filter(type => type !== twist.part)
+    : tray
+}
+
 export function seededRandom(seed: string) {
   let state = 2166136261
   for (const char of seed) {
@@ -70,7 +124,7 @@ export function validateLayout(puzzle: Puzzle, layout: unknown): Placement[] {
   if (!Array.isArray(layout) || layout.length > PART_LIMIT) {
     throw new Error('Use up to three parts.')
   }
-  const available = new Set(puzzle.tray)
+  const available = new Set(availableParts(puzzle))
   const occupied = new Set(puzzle.blocks.map(({x, y}) => cellKey(x, y)))
   return layout.map((part: unknown) => {
     if (!part || typeof part !== 'object')
@@ -101,18 +155,27 @@ export function simulate(
   layout: readonly Placement[],
   recordTrace = true,
 ) {
+  const {twist} = puzzle
+  const slick = twist?.kind === 'slick-rails'
+  // Thirds of a tick let speed 3 cross cells without skipping any contacts.
+  const stepsPerTick = slick ? 3 : 1
+  const cellTime = CELL_TIME * stepsPerTick
+  const outOfStock = twist?.kind === 'short-tray' ? twist.part : undefined
+  const goldenRow = twist?.kind === 'golden-bell' ? twist.row : undefined
   const parts = Array<PartType | 'post' | undefined>(COLS * ROWS)
   for (const block of puzzle.blocks) parts[cellKey(block.x, block.y)] = 'post'
-  for (const part of layout) parts[cellKey(part.x, part.y)] = part.type
+  for (const part of layout) {
+    if (part.type !== outOfStock) parts[cellKey(part.x, part.y)] = part.type
+  }
 
   let x = -1
   let y = puzzle.entry.row
-  let speed = puzzle.entry.speed
+  let speed = slick ? 2 : puzzle.entry.speed
   let progress = 0
   let dy = 0
   let remaining = 0
   let wait = 0
-  let ticks = 0
+  let steps = 0
   let distinctTouches = 0
   let status: Outcome | 'rolling' = 'rolling'
   const trace: TraceStep[] = recordTrace
@@ -121,23 +184,25 @@ export function simulate(
   const visited: Cell[] = []
 
   while (status === 'rolling') {
-    ticks++
+    steps++
     let hit: TraceStep['hit']
     if (wait > 0) {
       wait--
     } else {
       progress += speed
-      if (progress >= CELL_TIME) {
-        progress -= CELL_TIME
+      if (progress >= cellTime) {
+        progress -= cellTime
         x++
         if (remaining > 0) {
           y += dy
           remaining--
         }
+        y += draftOffset(twist, x - 1, x)
         if (y < 0 || y >= ROWS) {
           status = 'fell'
         } else if (x === COLS) {
-          status = y === puzzle.exit.row ? 'passed' : 'missed'
+          status =
+            y === puzzle.exit.row || y === goldenRow ? 'passed' : 'missed'
         } else {
           const type = parts[cellKey(x, y)]
           if (type === 'post') {
@@ -146,9 +211,9 @@ export function simulate(
           } else if (type) {
             const part = PARTS[type]
             dy = part.dy
-            remaining = part.distance
-            speed = part.speed ?? speed
-            wait = part.wait ?? 0
+            remaining = partDistance(type, twist)
+            speed = slick && type === 'fan' ? 3 : (part.speed ?? speed)
+            wait = (part.wait ?? 0) * stepsPerTick
             distinctTouches++
             hit = type
           } else {
@@ -158,11 +223,20 @@ export function simulate(
       }
     }
     if (recordTrace)
-      trace.push({tick: ticks, x, y, progress, dy: remaining > 0 ? dy : 0, hit})
+      trace.push({
+        tick: steps / stepsPerTick,
+        x,
+        y,
+        progress: progress / stepsPerTick,
+        dy: remaining > 0 ? dy : 0,
+        hit,
+      })
   }
 
+  const ticks = steps / stepsPerTick
   return {
     status,
+    golden: status === 'passed' && y === goldenRow,
     trace,
     visited,
     ticks,
@@ -178,6 +252,7 @@ export function findSolutions(
   {maxParts = PART_LIMIT, limit = 1} = {},
 ) {
   const solutions: Placement[][] = []
+  const tray = availableParts(puzzle)
 
   function search(layout: Placement[], remaining: number, lastColumn: number) {
     const run = simulate(puzzle, layout, false)
@@ -188,7 +263,7 @@ export function findSolutions(
 
     for (const cell of run.visited) {
       if (cell.x <= lastColumn || COLS - cell.x < remaining) continue
-      for (const type of puzzle.tray) {
+      for (const type of tray) {
         if (layout.some(part => part.type === type)) continue
         search([...layout, {...cell, type}], remaining - 1, cell.x)
         if (solutions.length >= limit) return
@@ -215,37 +290,88 @@ export function shiftDate(value: string, days: number) {
   return date.toISOString().slice(0, 10)
 }
 
+const twistKinds: readonly Twist['kind'][] = [
+  'updraft',
+  'downdraft',
+  'slick-rails',
+  'double-spring',
+  'short-tray',
+  'golden-bell',
+]
+const partTypes: PartType[] = ['lift', 'drop', 'spring', 'fan', 'peg']
+
+function dailyTwist(date: string): Twist | undefined {
+  if (date < TWIST_START) return
+  const roll = seededRandom(`relay-twist-v1:${date}`)
+  const day = (Date.parse(date) - Date.parse(TWIST_START)) / 86_400_000
+  // Odd days choose around their two independently seeded neighbors.
+  const neighbors =
+    day % 2
+      ? [-1, 1].map(offset =>
+          seededRandom(`relay-twist-v1:${shiftDate(date, offset)}`)(
+            twistKinds.length,
+          ),
+        )
+      : []
+  const choices = twistKinds.filter((_, index) => !neighbors.includes(index))
+  const kind = choices[roll(choices.length)]
+  switch (kind) {
+    case 'updraft':
+    case 'downdraft':
+      return {kind, column: 2 + roll(6)}
+    case 'short-tray':
+      return {kind, part: partTypes[roll(partTypes.length)] ?? 'peg'}
+    case 'golden-bell':
+      return {kind, row: roll(ROWS)}
+    case 'slick-rails':
+    case 'double-spring':
+      return {kind}
+  }
+}
+
 export function generatePuzzle(date: string): Puzzle {
   if (!isDateKey(date)) throw new Error('Expected a UTC date (YYYY-MM-DD).')
+  const twist = dailyTwist(date)
   const roll = seededRandom(`relay-v1:${date}`)
   const target = roll(5) === 0 ? 3 : 2
-  const tray: PartType[] = ['lift', 'drop', 'spring', 'fan']
-  if (roll(4) !== 0) tray.push('peg')
+  const withBrake = roll(4) !== 0
+  const tray =
+    twist?.kind === 'short-tray'
+      ? partTypes.filter(type => type !== twist.part)
+      : partTypes.slice(0, withBrake ? 5 : 4)
 
   let fallback: {puzzle: Puzzle; parts: number} | undefined
   for (let attempt = 0; attempt < 65; attempt++) {
     const entry = {row: 2 + roll(4), speed: 1 + roll(2)}
     const layout: Placement[] = []
-    const choices = new Set(tray.slice(0, 4))
+    if (twist?.kind === 'slick-rails') entry.speed = 2
+    const choices = new Set(tray.filter(type => type !== 'peg'))
     const columns = target === 2 ? [1 + roll(2), 5 + roll(2)] : [1, 4, 7]
     let row = entry.row
+    let lastColumn = -1
 
     for (const x of columns) {
+      row += draftOffset(twist, lastColumn, x)
+      if (row < 0 || row >= ROWS) break
       const legal = [...choices].filter(type => {
         const part = PARTS[type]
-        const destination = row + part.dy * part.distance
+        const destination = row + part.dy * partDistance(type, twist)
         return destination >= 0 && destination < ROWS
       })
       if (!legal.length) break
       const type = legal[roll(legal.length)]
       if (!type) break
       layout.push({x, y: row, type})
-      row += PARTS[type].dy * PARTS[type].distance
+      row += PARTS[type].dy * partDistance(type, twist)
       choices.delete(type)
+      lastColumn = x
     }
     if (layout.length !== target) continue
 
+    row += draftOffset(twist, lastColumn, COLS)
+    if (twist?.kind === 'golden-bell' && row === twist.row) continue
     const puzzle: Puzzle = {date, entry, exit: {row}, tray, blocks: []}
+    if (twist) puzzle.twist = twist
     const guide = simulate(puzzle, layout)
     if (guide.status !== 'passed') continue
 
@@ -278,6 +404,11 @@ export function generatePuzzle(date: string): Puzzle {
     // board found still has a verified solution within the tray limit.
     const solution = findSolutions(puzzle)[0]
     if (!solution) continue
+    if (
+      twist?.kind === 'golden-bell' &&
+      !findSolutions({...puzzle, exit: {row: twist.row}, twist: undefined})[0]
+    )
+      continue
     if (solution.length === target) return puzzle
     if (!fallback || solution.length > fallback.parts)
       fallback = {puzzle, parts: solution.length}

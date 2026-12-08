@@ -63,9 +63,10 @@ export async function getPreview(
   if (userId) keys.push(receiptKey(postId, userId))
   const [rawEdition, rawCommunity, rawResult] = await redis.mGet(keys)
   if (!rawEdition || !rawCommunity) return null
-  const {date} = decode<Edition>(rawEdition)
+  const {date, puzzle} = decode<Edition>(rawEdition)
   return {
     date,
+    twist: puzzle.twist,
     community: decode<Community>(rawCommunity),
     open: date === utcDate(),
     signedIn: Boolean(userId),
@@ -92,6 +93,7 @@ export async function getToday(
   const prior = rawStreak ? decode<Streak>(rawStreak) : null
   return {
     date,
+    twist: puzzle.twist,
     community: decode<Community>(rawCommunity),
     open: date === utcDate(),
     signedIn: Boolean(userId),
@@ -137,6 +139,7 @@ export async function getReplay(
   const summarize = ({builder, result}: Bench) => ({
     builder,
     layout: result.layout,
+    golden: result.golden,
   })
   const community: ReplayMachine | null =
     count && previousEdition
@@ -161,8 +164,10 @@ export async function getReceipt(postId: T3, userId: string) {
     receiptKey(postId, userId),
   ])
   if (!rawEdition || !rawResult) return null
+  const {date, puzzle} = decode<Edition>(rawEdition)
   return {
-    date: decode<Edition>(rawEdition).date,
+    date,
+    twist: puzzle.twist,
     result: decode<Result>(rawResult),
   }
 }
@@ -222,12 +227,13 @@ export async function submitBench(
             400,
           )
         }
-        const {status, ticks, distinctTouches, style} = simulate(
+        const {status, ticks, distinctTouches, style, golden} = simulate(
           puzzle,
           layout,
           false,
         )
         verified = {layout, status, ticks, distinctTouches, style}
+        if (golden) verified.golden = true
       }
       const passed = verified.status === 'passed'
       const count = passed

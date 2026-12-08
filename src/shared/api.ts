@@ -3,6 +3,8 @@ import {
   PART_LIMIT,
   type Placement,
   type Puzzle,
+  type Twist,
+  twistText,
 } from './machine.ts'
 
 export const Endpoint = {
@@ -38,6 +40,7 @@ export type Result = {
   distinctTouches: number
   style: number
   streak: number
+  golden?: true
 }
 
 export type Preview = {
@@ -46,6 +49,7 @@ export type Preview = {
   open: boolean
   signedIn: boolean
   played: boolean
+  twist?: Twist
 }
 
 export type Today = Preview & {
@@ -55,7 +59,11 @@ export type Today = Preview & {
   shared: boolean
 }
 
-export type ReplaySegment = {builder: string; layout: Placement[]}
+export type ReplaySegment = {
+  builder: string
+  layout: Placement[]
+  golden?: true
+}
 export type ReplayMachine = {
   date: string
   demo: boolean
@@ -78,12 +86,13 @@ export function dayCount(days: number) {
   return `${days} ${days === 1 ? 'day' : 'days'}`
 }
 
-export function shareText(date: string, result: Result) {
+export function shareText(date: string, result: Result, twist?: Twist) {
   const count = result.layout.length
   const pieces = '🟫'.repeat(count) + '▫️'.repeat(PART_LIMIT - count)
   return [
     `Relay Machine · ${date}`,
-    `🟢 ${pieces} ${result.status === 'passed' ? '🔔' : '🕳️'} · ${count}/${PART_LIMIT} parts`,
+    `🟢 ${pieces} ${result.status === 'passed' ? '🔔' : '🕳️'} · ${count}/${PART_LIMIT} parts${result.golden ? ' · ★ Golden' : ''}`,
+    ...(twist ? [twistText(twist)] : []),
     `Style ${result.style.toFixed(1)} · Streak ${dayCount(result.streak)}`,
     `Workshop bench #${result.slot}`,
   ].join('\n')

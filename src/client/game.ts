@@ -9,6 +9,7 @@ import {
 import {
   type Cell,
   COLS,
+  nearestExitRow,
   PART_LIMIT,
   PARTS,
   type PartType,
@@ -30,7 +31,7 @@ import {
   type Snap,
 } from './art.ts'
 import {type BenchCell, isEmptyCell, movePart, partAt} from './bench.ts'
-import {element as $} from './dom.ts'
+import {element as $, showTwist} from './dom.ts'
 import {
   getNextPost,
   getReplay,
@@ -202,6 +203,7 @@ function labelReplayBench(index: number, animate = true) {
   const nameplate = $('replay-builder')
   nameplate.dataset.own = String(own)
   $('replay-you').hidden = !own
+  $('replay-golden').hidden = !entry?.golden
   $('replay-count').textContent = entry
     ? `Bench ${index + 1} of ${replay.passing.length + replay.gaps.length}`
     : 'Yesterday'
@@ -249,6 +251,7 @@ function stillReplay(index: number) {
 }
 
 function playReplay(focus = true) {
+  showTwist('replay-twist', replay.puzzle.twist, 'Replay twist: ')
   $('replay-kind').textContent = replay.demo
     ? 'Workshop demo'
     : 'Community replay'
@@ -389,7 +392,7 @@ function drawIdleBench() {
     today.puzzle,
     layout,
     run,
-    run?.ticks,
+    run ? run.trace.length - 1 : 0,
     1,
     {ghost, lifted, snap},
   )
@@ -538,7 +541,15 @@ function selectPart(type: PartType) {
   selected = type
   editing = null
   updateBench()
-  message(`${PARTS[type].hint}.${guide ? ' Try the outline.' : ''}`)
+  message(`${partHint(type)}.${guide ? ' Try the outline.' : ''}`)
+}
+
+function partHint(type: PartType) {
+  const twist = today.puzzle.twist?.kind
+  if (type === 'spring' && twist === 'double-spring') return 'Up three rows'
+  if (type === 'fan' && twist === 'slick-rails')
+    return 'Down two rows, then extra fast'
+  return PARTS[type].hint
 }
 
 function dragCell(event: PointerEvent) {
@@ -605,9 +616,11 @@ function endDrag(event: PointerEvent) {
 
 function initBench() {
   const {puzzle, community} = today
+  const {twist} = puzzle
   $('entry-label').textContent =
     `Inlet · row ${puzzle.entry.row + 1} · ${puzzle.entry.speed === 2 ? 'fast' : 'slow'}`
-  $('exit-label').textContent = `Bell · row ${puzzle.exit.row + 1}`
+  $('exit-label').textContent =
+    `Bell · row ${puzzle.exit.row + 1}${twist?.kind === 'golden-bell' ? ` · Gold · row ${twist.row + 1}` : ''}`
   $('previous-builder').textContent = community.lastBuilder
     ? `u/${community.lastBuilder}`
     : 'Start of relay'
@@ -654,8 +667,12 @@ function initBench() {
       showPreview(null)
   })
 
-  for (const type of puzzle.tray) {
-    const {name, hint} = PARTS[type]
+  const tray =
+    twist?.kind === 'short-tray' ? [...puzzle.tray, twist.part] : puzzle.tray
+  for (const type of tray) {
+    const {name} = PARTS[type]
+    const outOfStock = twist?.kind === 'short-tray' && twist.part === type
+    const hint = outOfStock ? 'Out of stock today' : partHint(type)
     const token = document.createElement('button')
     token.type = 'button'
     token.className = 'token'
@@ -667,8 +684,16 @@ function initBench() {
     icon.setAttribute('aria-hidden', 'true')
     token.append(icon, document.createTextNode(name))
     $('tray').append(token)
-    tokens.set(type, token)
     drawPart(icon, type)
+    if (outOfStock) {
+      token.disabled = true
+      token.classList.add('out-of-stock')
+      const note = document.createElement('small')
+      note.textContent = hint
+      token.append(note)
+      continue
+    }
+    tokens.set(type, token)
     token.addEventListener('click', event => {
       if (event.detail && token === draggedButton) return
       selectPart(type)
@@ -702,14 +727,15 @@ function closeEditor() {
 }
 
 function runMessage(attempt: BoardRun) {
+  if (attempt.golden) return 'Golden bell rung. Your bench is ready to lock in.'
   if (attempt.status === 'passed')
     return 'Bell rung! Your bench is ready to lock in.'
   if (attempt.status === 'blocked')
     return 'A post stopped the marble. Turn it sooner.'
   if (attempt.status === 'fell')
     return 'The marble fell off. Turn it back toward the bell.'
-  const difference =
-    today.puzzle.exit.row - (attempt.trace.at(-1)?.y ?? today.puzzle.exit.row)
+  const row = attempt.trace.at(-1)?.y ?? today.puzzle.exit.row
+  const difference = nearestExitRow(today.puzzle, row) - row
   const rows = Math.abs(difference)
   return `${rows} ${rows === 1 ? 'row' : 'rows'} ${difference > 0 ? 'above' : 'below'} the bell. Aim ${difference > 0 ? 'lower' : 'higher'}.`
 }
@@ -726,6 +752,7 @@ function playTest() {
   message('Marble rolling…')
   updateBench()
   const attempt = simulate(today.puzzle, layout)
+  const last = attempt.trace.length - 1
   const passed = attempt.status === 'passed'
   let started: number | undefined
   let lastTick = 0
@@ -736,8 +763,8 @@ function playTest() {
     started ??= now
     const still = reducedMotion.matches
     const time = still
-      ? attempt.ticks
-      : Math.min(attempt.ticks, (now - started) / 84)
+      ? last
+      : Math.min(last, ((now - started) * last) / (84 * attempt.ticks))
     const index = Math.floor(time)
     if (
       !still &&
@@ -747,7 +774,7 @@ function playTest() {
       lastHitAt = now
     }
     lastTick = index
-    if (time >= attempt.ticks && finishedAt === undefined) {
+    if (time >= last && finishedAt === undefined) {
       finishedAt = now
       lastHitAt = now
       tone(passed ? 'bell' : 'thud', 0.68)
@@ -836,6 +863,8 @@ function showResult(focus = true) {
   if (!entry) return
   const {community} = today
   const passed = entry.status === 'passed'
+  $('result-golden').hidden = !entry.golden
+  showTwist('result-twist', today.puzzle.twist)
   $('receipt').dataset.status = passed ? 'pass' : 'fail'
   $('result-title').replaceChildren(
     document.createTextNode(passed ? 'Bell rung' : 'Gap left open'),
@@ -847,7 +876,7 @@ function showResult(focus = true) {
   $('result-parts').textContent = `${entry.layout.length} / ${PART_LIMIT}`
   $('result-style').textContent = entry.style.toFixed(1)
   $('result-style').title =
-    `${entry.ticks} ticks ÷ ${Math.max(1, entry.distinctTouches)} touched parts`
+    `${Number(entry.ticks.toFixed(1))} ticks ÷ ${Math.max(1, entry.distinctTouches)} touched parts`
   $('result-streak').textContent = dayCount(today.streak)
   $('community-stat').textContent =
     `Bell rung by ${community.passing} of ${community.attempts} ${community.attempts === 1 ? 'builder' : 'builders'} ${today.date === utcDate() ? 'today' : 'that day'}.`
@@ -869,7 +898,7 @@ function showResult(focus = true) {
     today.puzzle,
     entry.layout,
     attempt,
-    attempt.ticks,
+    attempt.trace.length - 1,
   )
   updateCountdown()
   countdownInterval = setInterval(updateCountdown, 1000)
@@ -928,7 +957,7 @@ async function share() {
   } catch {
     // A bench card is still available when Reddit cannot post it.
   }
-  const value = shareText(today.date, entry)
+  const value = shareText(today.date, entry, today.puzzle.twist)
   let copied = false
   try {
     if (navigator.clipboard?.writeText) {
@@ -1016,7 +1045,9 @@ $('start-button').addEventListener('click', () => {
   show('play')
   message(
     guide
-      ? 'Tap the outlined square to fit your first part.'
+      ? today.puzzle.twist
+        ? 'Check the twist, then tap the outline.'
+        : 'Tap the outlined square to fit your first part.'
       : 'Fit a part or run the marble.',
   )
   updateBench()
@@ -1113,6 +1144,11 @@ async function openWorkshop() {
     $('retry-workshop').hidden = true
     const [current, machines] = await Promise.all([getToday(), getReplay()])
     today = current
+    showTwist(
+      'workshop-twist',
+      today.puzzle.twist,
+      today.open ? 'Today’s twist: ' : 'Twist: ',
+    )
     opening = makeReplay(machines.opening)
     alternate = machines.alternate ? makeReplay(machines.alternate) : null
     replay = opening

@@ -1,5 +1,13 @@
 import type {ReplayMachine} from './api.ts'
-import {type Placement, type Puzzle, seededRandom} from './machine.ts'
+import {
+  findSolutions,
+  generatePuzzle,
+  type Placement,
+  type Puzzle,
+  seededRandom,
+  simulate,
+  TWIST_START,
+} from './machine.ts'
 
 // A small route with three handmade variations. The date rotates their order.
 const layouts: Placement[][] = [
@@ -19,6 +27,22 @@ const layouts: Placement[][] = [
 ]
 
 export function workshopDemo(date: string): ReplayMachine {
+  if (date >= TWIST_START) {
+    const daily = generatePuzzle(date)
+    return {
+      date,
+      demo: true,
+      puzzle: daily,
+      passing: findSolutions(daily, {limit: 3}).map(layout => ({
+        builder: 'Workshop bench',
+        layout,
+        golden: simulate(daily, layout, false).golden ? true : undefined,
+      })),
+      gaps: [],
+      ownIndex: -1,
+    }
+  }
+
   const puzzle: Puzzle = {
     date,
     entry: {row: 4, speed: 2},
