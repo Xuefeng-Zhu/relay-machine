@@ -1,6 +1,7 @@
 {
   "private": true,
   "name": "relay-machine",
+  "description": "A daily Reddit marble puzzle where today's benches become tomorrow's community machine.",
   "version": "0.0.0",
   "license": "BSD-3-Clause",
   "type": "module",
