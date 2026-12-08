@@ -162,7 +162,12 @@
             </button>
           </div>
           <footer class="actions">
-            <button id="start-button" type="button" class="button primary wide">
+            <button
+              id="start-button"
+              type="button"
+              class="button primary wide"
+              aria-describedby="start-note"
+            >
               <span id="start-label">Build your bench</span>
               <span class="button-icon" aria-hidden="true">↗</span>
             </button>
@@ -205,7 +210,7 @@
                   class="board-cells"
                   id="board-cells"
                   role="group"
-                  aria-label="Placement grid. Use arrows to choose a square, Enter to place or edit, and Shift plus arrows to move a selected part."
+                  aria-label="Placement grid"
                 ></div>
               </div>
             </div>
@@ -252,7 +257,7 @@
               class="part-editor"
               id="part-editor"
               role="group"
-              aria-label="Edit fitted part. Use Shift plus arrows to move it."
+              aria-label="Edit fitted part"
               hidden
             >
               <span id="editor-name"></span>
@@ -345,10 +350,14 @@
               <p id="community-stat"></p>
             </div>
             <footer class="receipt-footer">
+              <p id="result-next-step">
+                Come back after midnight UTC to watch your bench in tomorrow’s
+                machine.
+              </p>
               <div class="tomorrow">
                 <div>
                   <strong id="countdown-label">Next puzzle</strong>
-                  <p id="reset-time">Midnight UTC</p>
+                  <p id="reset-time"></p>
                 </div>
                 <time id="countdown" role="timer" aria-live="off"></time>
                 <button

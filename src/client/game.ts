@@ -60,10 +60,15 @@ type Drag = Cell & {
 }
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+const finePointer = matchMedia('(hover: hover) and (pointer: fine)')
 const formatter = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
   timeZone: 'UTC',
+})
+const localTime = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+  minute: '2-digit',
 })
 const screens = document.querySelectorAll<HTMLElement>('.screen')
 const tokens = new Map<PartType, HTMLButtonElement>()
@@ -267,7 +272,9 @@ function startScreen(focus: boolean) {
       : 'Log in to play'
   $('start-note').textContent = !open
     ? 'This edition has closed for building.'
-    : 'A passing bench joins tomorrow’s community machine.'
+    : signedIn
+      ? 'A passing bench joins tomorrow’s community machine.'
+      : 'Log in to build today’s bench. Tomorrow’s edition opens at midnight UTC.'
   drawCover($<HTMLCanvasElement>('cover-canvas'))
 }
 
@@ -458,6 +465,21 @@ function message(value: string, tone = 'neutral') {
   $('run-report').textContent = value
   $('run-report').dataset.tone = tone
   $('bench').dataset.tone = tone
+}
+
+function updateControlHints() {
+  $('board-cells').setAttribute(
+    'aria-label',
+    finePointer.matches
+      ? 'Placement grid. Use arrows to choose a square, Enter to place or edit, and Shift plus arrows to move a selected part.'
+      : 'Placement grid. Tap a square to place or edit a part, or drag a part.',
+  )
+  $('part-editor').setAttribute(
+    'aria-label',
+    finePointer.matches
+      ? 'Edit fitted part. Use Shift plus arrows to move it.'
+      : `Edit fitted part. ${moveHint}`,
+  )
 }
 
 function canPlace(cell: BoardCell | null): cell is BoardCell {
@@ -1023,6 +1045,7 @@ function renderNextPost() {
     ? 'New puzzle is open'
     : 'Opening the next puzzle…'
   $('reset-time').hidden = true
+  $('result-next-step').hidden = true
   $('countdown').hidden = true
   $('new-puzzle').hidden = !nextUrl
 }
@@ -1078,6 +1101,8 @@ function showResult(focus = true) {
       : passed
         ? `Your bench was #${entry.position} in the next machine.`
         : `Your bench left gap #${entry.position} in the next machine.`
+  $('reset-time').textContent =
+    `${localTime.format(dayStart(shiftDate(today.date, 1)))} your time`
   updateShare()
   updateJoin()
   $('share-fallback').hidden = true
@@ -1109,6 +1134,9 @@ async function commit() {
   } catch (error) {
     if (error instanceof RequestError && error.status === 409) {
       today.open = false
+      startScreen(true)
+    } else if (error instanceof RequestError && error.status === 401) {
+      today.signedIn = false
       startScreen(true)
     } else {
       message(
@@ -1202,6 +1230,8 @@ async function share() {
     : 'Copy the selected bench card.'
 }
 
+updateControlHints()
+finePointer.addEventListener('change', updateControlHints)
 syncSound()
 $('sound').addEventListener('click', () => {
   sound = !sound
