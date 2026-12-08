@@ -552,6 +552,11 @@ h1 {
 .cell[aria-disabled='true'] {
   cursor: default;
 }
+.cell[data-fitted] {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
 .cell:focus-visible {
   z-index: 1;
   outline: 2px solid var(--ink);

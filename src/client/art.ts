@@ -502,9 +502,15 @@ export function drawBoard(
   hitAge = 1,
   {
     ghost,
+    lifted,
     snap,
     sparkAge = 1.2,
-  }: {ghost?: Placement | null; snap?: Snap | null; sparkAge?: number} = {},
+  }: {
+    ghost?: Placement | null
+    lifted?: Placement | null
+    snap?: Snap | null
+    sparkAge?: number
+  } = {},
 ) {
   const ctx = setup(canvas, 354, 278)
   const left = 32
@@ -681,6 +687,10 @@ export function drawBoard(
     const wobble = hit ? Math.sin(hitAge * 35) * (0.45 - hitAge) : 0
     const landing = snap?.part === part ? 1 - snap.progress : 0
     const bounce = Math.sin((snap?.progress ?? 0) * Math.PI) * landing
+    if (part === lifted) {
+      ctx.save()
+      ctx.globalAlpha = 0.35
+    }
     partShape(
       ctx,
       point.x,
@@ -689,6 +699,7 @@ export function drawBoard(
       part.type,
       wobble + 0.18 * landing,
     )
+    if (part === lifted) ctx.restore()
   }
 
   const point = run

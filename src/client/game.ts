@@ -29,6 +29,7 @@ import {
   type ReplayDrawOptions,
   type Snap,
 } from './art.ts'
+import {type BenchCell, isEmptyCell, movePart, partAt} from './bench.ts'
 import {element as $} from './dom.ts'
 import {
   getNextPost,
@@ -39,11 +40,14 @@ import {
   submitResult,
 } from './fetch.ts'
 
-type BoardCell = Cell & {fixed: boolean; button: HTMLButtonElement}
+type BoardCell = BenchCell & {button: HTMLButtonElement}
+type DragSource =
+  | {kind: 'tray'; type: PartType}
+  | {kind: 'board'; part: Placement}
 type Drag = Cell & {
   id: number
-  token: HTMLButtonElement
-  type: PartType
+  button: HTMLButtonElement
+  source: DragSource
   active: boolean
 }
 
@@ -57,6 +61,7 @@ const screens = document.querySelectorAll<HTMLElement>('.screen')
 const tokens = new Map<PartType, HTMLButtonElement>()
 const cells: BoardCell[] = []
 const soundKey = 'relay:sound'
+const moveHint = 'Tap a square or drag to move it.'
 
 let today: Today
 let opening: Replay
@@ -73,7 +78,7 @@ let guide: BoardCell | null
 let preview: BoardCell | null
 let editing: Placement | null
 let drag: Drag | null
-let draggedToken: HTMLButtonElement | null
+let draggedButton: HTMLButtonElement | null
 let snap: Snap | null
 let run: BoardRun | null
 let busy = false
@@ -361,22 +366,23 @@ function message(value: string, tone = 'neutral') {
   $('bench').dataset.tone = tone
 }
 
-function partAt(cell: Cell) {
-  return layout.find(({x, y}) => cell.x === x && cell.y === y)
-}
-
 function canPlace(cell: BoardCell | null): cell is BoardCell {
-  return Boolean(
-    cell && !cell.fixed && layout.length < PART_LIMIT && !partAt(cell),
-  )
+  return layout.length < PART_LIMIT && isEmptyCell(layout, cell)
 }
 
 function drawIdleBench() {
   if (busy || screen !== 'play') return
-  const target = preview ?? guide
+  const lifted =
+    drag?.active && drag.source.kind === 'board' && drag.source.part === editing
+      ? editing
+      : null
+  const target = drag?.active ? preview : (preview ?? guide)
+  const type = lifted?.type ?? selected
   const ghost =
-    selected && canPlace(target)
-      ? {x: target.x, y: target.y, type: selected}
+    type &&
+    (lifted || layout.length < PART_LIMIT) &&
+    isEmptyCell(layout, target)
+      ? {x: target.x, y: target.y, type}
       : null
   drawBoard(
     $<HTMLCanvasElement>('board-canvas'),
@@ -385,7 +391,7 @@ function drawIdleBench() {
     run,
     run?.ticks,
     1,
-    {ghost, snap},
+    {ghost, lifted, snap},
   )
 }
 
@@ -410,16 +416,17 @@ function updateBench() {
   }
   for (const cell of cells) {
     const {x, y, fixed, button} = cell
-    const part = partAt(cell)
+    const part = partAt(layout, cell)
     const label = fixed
       ? 'Fixed post'
       : part
-        ? `${PARTS[part.type].name}. Activate to edit`
+        ? `${PARTS[part.type].name}. Activate to ${part === editing ? 'deselect' : 'edit'}`
         : 'Empty'
     button.setAttribute('aria-label', `Row ${y + 1}, column ${x + 1}. ${label}`)
     button.setAttribute('aria-disabled', String(fixed || busy))
     button.toggleAttribute('data-guide', !busy && !!selected && cell === guide)
     button.toggleAttribute('data-edit', !!editing && part === editing)
+    button.toggleAttribute('data-fitted', !busy && !!part)
   }
   const opposite = flipType(editing)
   $('tray').hidden = !!editing
@@ -445,19 +452,20 @@ function updateBench() {
 function showPreview(cell: BoardCell | null) {
   if (preview === cell) return
   preview = cell
-  if (selected) drawIdleBench()
+  if (selected || drag?.active) drawIdleBench()
 }
 
-function landPart(part: Placement) {
+function landPart(part: Placement, keepEditing = false) {
   run = null
   guide = null
   preview = null
   selected = null
-  editing = null
-  message('Part fitted. Add another or run the marble.')
+  editing = keepEditing ? part : null
+  message(editing ? moveHint : 'Part fitted. Tap it to move or edit.')
   tone('wood', 0.64)
   haptic(14)
   if (reducedMotion.matches) {
+    snap = null
     updateBench()
     return
   }
@@ -476,6 +484,29 @@ function landPart(part: Placement) {
   requestAnimationFrame(frame)
 }
 
+function editPart(part: Placement | null) {
+  editing = part
+  selected = null
+  guide = null
+  preview = null
+  if (part) message(moveHint)
+  else if (run)
+    message(runMessage(run), run.status === 'passed' ? 'pass' : 'fail')
+  else message('Fit a part or run the marble.')
+  updateBench()
+}
+
+function moveTo(cell: BoardCell | null) {
+  if (busy || !editing || !cell || !movePart(layout, editing, cell))
+    return false
+  activateSound()
+  setCellFocus(cell)
+  landPart(editing, true)
+  if ($('board-cells').contains(document.activeElement))
+    cell.button.focus({preventScroll: true})
+  return true
+}
+
 function place(cell: BoardCell, focusEditor = false) {
   if (busy) return
   activateSound()
@@ -484,18 +515,13 @@ function place(cell: BoardCell, focusEditor = false) {
     message('That post is fixed. Pick an empty square.')
     return
   }
-  const part = partAt(cell)
+  const part = partAt(layout, cell)
   if (part) {
-    editing = editing === part ? null : part
-    selected = null
-    guide = null
-    preview = null
-    updateBench()
+    editPart(editing === part ? null : part)
     if (focusEditor && editing)
       $(flipType(part) ? 'flip-part' : 'remove-part').focus()
   } else if (editing) {
-    editing = null
-    updateBench()
+    moveTo(cell)
   } else if (layout.length >= PART_LIMIT) {
     message('Tap a fitted part to make room.')
   } else if (!selected) {
@@ -522,30 +548,59 @@ function dragCell(event: PointerEvent) {
   return cells[Number(button?.dataset.index)] ?? null
 }
 
+function startDrag(
+  event: PointerEvent,
+  button: HTMLButtonElement,
+  source: DragSource,
+) {
+  if (busy || drag || !event.isPrimary || event.button !== 0) return
+  activateSound()
+  drag = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    button,
+    source,
+    active: false,
+  }
+}
+
 function moveDrag(event: PointerEvent) {
-  if (event.pointerId !== drag?.id) return
+  if (event.pointerId !== drag?.id || busy || screen !== 'play') return
   if (
     !drag.active &&
     Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 7
   ) {
+    if (drag.source.kind === 'board' && !layout.includes(drag.source.part)) {
+      drag = null
+      return
+    }
     drag.active = true
-    drag.token.setPointerCapture(event.pointerId)
-    selectPart(drag.type)
+    drag.button.setPointerCapture(event.pointerId)
+    if (drag.source.kind === 'tray') selectPart(drag.source.type)
+    else {
+      const {part} = drag.source
+      setCellFocus(cellAt(part.x, part.y))
+      editPart(part)
+    }
   }
-  if (!drag.active) return
-  const cell = dragCell(event)
-  showPreview(canPlace(cell) ? cell : null)
+  if (drag.active) showPreview(dragCell(event))
 }
 
 function endDrag(event: PointerEvent) {
   if (event.pointerId !== drag?.id) return
-  if (drag.active) {
-    draggedToken = drag.token
-    const cell = event.type === 'pointerup' ? dragCell(event) : null
-    if (canPlace(cell)) place(cell)
-    else showPreview(null)
-  }
+  const {active, button, source} = drag
   drag = null
+  if (!active) return
+  draggedButton = button
+  const cell = event.type === 'pointerup' ? dragCell(event) : null
+  if (source.kind === 'board' && source.part === editing && moveTo(cell)) return
+  if (source.kind === 'tray' && selected === source.type && canPlace(cell)) {
+    place(cell)
+    return
+  }
+  preview = null
+  drawIdleBench()
 }
 
 function initBench() {
@@ -568,12 +623,19 @@ function initBench() {
       button.dataset.index = String(cells.length)
       const cell = {x, y, fixed, button}
       cells.push(cell)
-      button.addEventListener('click', event => place(cell, event.detail === 0))
+      button.addEventListener('click', event => {
+        if (event.detail && button === draggedButton) return
+        place(cell, event.detail === 0)
+      })
+      button.addEventListener('pointerdown', event => {
+        const part = partAt(layout, cell)
+        if (part) startDrag(event, button, {kind: 'board', part})
+      })
       button.addEventListener('pointerenter', event => {
         if (event.pointerType === 'mouse' && !drag?.active) showPreview(cell)
       })
       button.addEventListener('focus', () => {
-        if (button.matches(':focus-visible')) showPreview(cell)
+        if (!drag?.active && button.matches(':focus-visible')) showPreview(cell)
       })
       $('board-cells').append(button)
     }
@@ -585,29 +647,11 @@ function initBench() {
   })
   $('board-cells').addEventListener('focusout', event => {
     if (
-      !(event.relatedTarget instanceof Node) ||
-      !$('board-cells').contains(event.relatedTarget)
+      !drag?.active &&
+      (!(event.relatedTarget instanceof Node) ||
+        !$('board-cells').contains(event.relatedTarget))
     )
       showPreview(null)
-  })
-  $('board-cells').addEventListener('keydown', event => {
-    const directions: Record<string, [number, number]> = {
-      ArrowUp: [0, -1],
-      ArrowDown: [0, 1],
-      ArrowLeft: [-1, 0],
-      ArrowRight: [1, 0],
-    }
-    const direction = directions[event.key]
-    if (!direction) return
-    event.preventDefault()
-    const current = cells[activeCell]
-    if (!current) return
-    const {x, y} = current
-    const nextX = Math.max(0, Math.min(COLS - 1, x + direction[0]))
-    const nextY = Math.max(0, Math.min(ROWS - 1, y + direction[1]))
-    const next = cellAt(nextX, nextY)
-    setCellFocus(next)
-    next.button.focus()
   })
 
   for (const type of puzzle.tray) {
@@ -626,40 +670,34 @@ function initBench() {
     tokens.set(type, token)
     drawPart(icon, type)
     token.addEventListener('click', event => {
-      if (event.detail && token === draggedToken) return
+      if (event.detail && token === draggedButton) return
       selectPart(type)
     })
-    token.addEventListener('pointerdown', event => {
-      if (busy || !event.isPrimary || event.button !== 0) return
-      activateSound()
-      drag = {
-        id: event.pointerId,
-        x: event.clientX,
-        y: event.clientY,
-        token,
-        type,
-        active: false,
-      }
-    })
+    token.addEventListener('pointerdown', event =>
+      startDrag(event, token, {kind: 'tray', type}),
+    )
   }
   window.addEventListener(
     'pointerdown',
     () => {
-      draggedToken = null
+      draggedButton = null
     },
     {capture: true},
   )
   window.addEventListener('pointermove', moveDrag)
   window.addEventListener('pointerup', endDrag)
   window.addEventListener('pointercancel', endDrag)
+  window.addEventListener('lostpointercapture', event => {
+    if (event.target === drag?.button) endDrag(event)
+  })
   selected = puzzle.tray[0] ?? null
 }
 
 function closeEditor() {
   if (!editing) return
   const cell = cellAt(editing.x, editing.y)
-  editing = null
-  updateBench()
+  editPart(null)
+  setCellFocus(cell)
   cell.button.focus({preventScroll: true})
 }
 
@@ -1013,13 +1051,40 @@ $('remove-part').addEventListener('click', event => {
   run = null
   tone('wood', 0.35)
   haptic(9)
-  message('Part lifted. Tap an empty square to move it.')
+  message('Part lifted. Tap an empty square to fit it.')
   updateBench()
   if (event.detail === 0) cell.button.focus({preventScroll: true})
 })
 $('close-editor').addEventListener('click', closeEditor)
 $('play').addEventListener('keydown', event => {
-  if (event.key === 'Escape') closeEditor()
+  if (event.key === 'Escape') {
+    closeEditor()
+    return
+  }
+  const directions: Record<string, [number, number]> = {
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+  }
+  const direction = directions[event.key]
+  if (!direction || !(event.target instanceof Node)) return
+
+  const moving = event.shiftKey ? editing : null
+  const onBoard = $('board-cells').contains(event.target)
+  if (!onBoard && !(moving && $('part-editor').contains(event.target))) return
+  event.preventDefault()
+  const current = moving ?? cells[activeCell]
+  if (!current) return
+  const {x, y} = current
+  const nextX = Math.max(0, Math.min(COLS - 1, x + direction[0]))
+  const nextY = Math.max(0, Math.min(ROWS - 1, y + direction[1]))
+  const next = cellAt(nextX, nextY)
+  if (moving) moveTo(next)
+  else {
+    setCellFocus(next)
+    next.button.focus()
+  }
 })
 $('run').addEventListener('click', playTest)
 $('commit').addEventListener('click', () => void commit())
