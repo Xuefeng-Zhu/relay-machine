@@ -1,24 +1,90 @@
-/** Generic error detail for all responses. */
-export type ErrorRsp = {error: string; status: number}
+import {
+  type Outcome,
+  PART_LIMIT,
+  type Placement,
+  type Puzzle,
+} from './machine.ts'
 
-/** The current counter state for this post. */
-export type GetCounterRsp = {count: number}
-
-/** Increment the post counter by a signed amount. */
-export type IncCounterReq = {amount: number}
-export type IncCounterRsp = {count: number}
-
-export type Endpoint = (typeof Endpoint)[keyof typeof Endpoint]
 export const Endpoint = {
-  GetCounter: 'api/counter',
-  IncCounter: 'api/counter/inc',
-  OnAppInstall: 'internal/on/app/install',
-  OnMenuNewPost: 'internal/on/menu/new-post',
+  Preview: '/api/preview',
+  Today: '/api/today',
+  Replay: '/api/replay',
+  Result: '/api/result',
+  Share: '/api/share',
+  Next: '/api/next',
+  NewPost: '/internal/on/menu/new-post',
+  Install: '/internal/on/app/install',
+  Daily: '/internal/scheduler/daily-post',
 } as const
 
-export const EndpointMethod = {
-  [Endpoint.GetCounter]: 'GET',
-  [Endpoint.IncCounter]: 'POST',
-  [Endpoint.OnAppInstall]: 'POST',
-  [Endpoint.OnMenuNewPost]: 'POST',
-} as const satisfies {[endpoint: string]: 'GET' | 'POST'}
+export const DAY_MS = 86_400_000
+export const utcDate = (now = Date.now()) =>
+  new Date(now).toISOString().slice(0, 10)
+export const dayStart = (date: string) => Date.parse(`${date}T00:00:00Z`)
+
+export type Community = {
+  attempts: number
+  passing: number
+  gaps: number
+  lastBuilder: string | null
+}
+
+export type Result = {
+  slot: number
+  position: number
+  layout: Placement[]
+  status: Outcome
+  ticks: number
+  distinctTouches: number
+  style: number
+  streak: number
+}
+
+export type Preview = {
+  date: string
+  community: Community
+  open: boolean
+  signedIn: boolean
+  played: boolean
+}
+
+export type Today = Preview & {
+  puzzle: Puzzle
+  result: Result | null
+  streak: number
+  shared: boolean
+}
+
+export type ReplaySegment = {builder: string; layout: Placement[]}
+export type ReplayMachine = {
+  date: string
+  demo: boolean
+  puzzle: Puzzle
+  passing: ReplaySegment[]
+  gaps: ReplaySegment[]
+  ownIndex: number
+}
+
+export type ReplayResponse = {
+  opening: ReplayMachine
+  alternate: ReplayMachine | null
+}
+export type ResultResponse = {result: Result; community: Community}
+export type NextPost = {url: string | null}
+export type ShareResponse = {status: 'posted' | 'copy'}
+export type ErrorResponse = {error: string}
+
+export function dayCount(days: number) {
+  return `${days} ${days === 1 ? 'day' : 'days'}`
+}
+
+export function shareText(date: string, result: Result) {
+  const count = result.layout.length
+  const pieces = '🟫'.repeat(count) + '▫️'.repeat(PART_LIMIT - count)
+  return [
+    `Relay Machine · ${date}`,
+    `🟢 ${pieces} ${result.status === 'passed' ? '🔔' : '🕳️'} · ${count}/${PART_LIMIT} parts`,
+    `Style ${result.style.toFixed(1)} · Streak ${dayCount(result.streak)}`,
+    `Workshop bench #${result.slot}`,
+  ].join('\n')
+}

@@ -2,30 +2,38 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Splash</title>
-    <link rel="modulepreload" href="splash.js">
-    <style>
-    body {
-      margin: 0;
-      width: 100dvw;
-      height: 100dvh;
-      overflow: hidden;
-      display: grid;
-      place-items: center;
-    }
-    main {
-      display: grid;
-      gap: 1rem;
-      justify-items: center;
-    }
-    </style>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    >
+    <meta name="theme-color" content="#253d32">
+    <title>Relay Machine</title>
+    <link rel="stylesheet" href="./style.css">
+    <link rel="stylesheet" href="./splash.css">
+    <script type="module" src="./splash.js"></script>
   </head>
-  <body>
-    <main>
-      <img src="/snoo.png" width="201" height="200" alt="Snoo">
-      <button id="start-btn" type="button">Start</button>
+  <body class="feed-page">
+    <main class="feed-card">
+      <div class="feed-copy">
+        <p class="eyebrow"><time id="feed-date"></time></p>
+        <h1>Relay Machine<span class="period">.</span></h1>
+        <p class="feed-lede">
+          Three parts. One marble. A machine built together.
+        </p>
+      </div>
+      <figure class="feed-art" aria-hidden="true">
+        <canvas id="feed-canvas" width="768" height="420"></canvas>
+      </figure>
+      <div class="feed-footer">
+        <p id="feed-stats" class="feed-stats" aria-live="polite">
+          Opening the workshop…
+        </p>
+        <p id="feed-note" class="feed-note" hidden></p>
+        <button type="button" class="button primary wide" id="feed-open">
+          <span id="feed-action">Open the workshop</span
+          ><span class="button-icon" aria-hidden="true">↗</span>
+        </button>
+      </div>
     </main>
-    <script src="splash.js" type="module"></script>
   </body>
 </html>

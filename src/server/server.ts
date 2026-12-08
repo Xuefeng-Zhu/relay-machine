@@ -1,118 +1,137 @@
-import {once} from 'node:events'
 import type {IncomingMessage, ServerResponse} from 'node:http'
 import {context, reddit} from '@devvit/web/server'
-import type {
-  PartialJsonValue,
-  TriggerResponse,
-  UiResponse,
-} from '@devvit/web/shared'
+import type {TriggerResponse, UiResponse} from '@devvit/web/shared'
 import {
   Endpoint,
-  EndpointMethod,
-  type ErrorRsp,
-  type GetCounterRsp,
-  type IncCounterReq,
-  type IncCounterRsp,
+  type ErrorResponse,
+  type NextPost,
+  utcDate,
 } from '../shared/api.ts'
-import {dbGetCounter, dbIncCounter} from './db.ts'
-
-type AnyRsp =
-  | GetCounterRsp
-  | IncCounterRsp
-  | UiResponse
-  | TriggerResponse
-  | ErrorRsp
+import {getPreview, getReplay, getToday, PlayError, submitBench} from './db.ts'
+import {createDailyPost, getDailyPost} from './posts.ts'
+import {postReceipt} from './share.ts'
 
 export async function onReq(
-  reqMsg: IncomingMessage,
-  rspMsg: ServerResponse,
+  req: IncomingMessage,
+  rsp: ServerResponse,
 ): Promise<void> {
   try {
-    await route(reqMsg, rspMsg)
-  } catch (err) {
-    const msg = `server error; ${err instanceof Error ? err.stack : err}`
-    console.error(msg)
-    writeJson<ErrorRsp>(500, {error: msg, status: 500}, rspMsg)
+    await route(req, rsp)
+  } catch (error) {
+    if (error instanceof PlayError)
+      return fail(rsp, error.status, error.message)
+    console.error('Relay Machine request failed', {
+      method: req.method,
+      url: req.url,
+      error,
+    })
+    if (!rsp.headersSent)
+      fail(rsp, 500, 'The workshop is temporarily unavailable.')
   }
 }
 
-async function route(
-  reqMsg: IncomingMessage,
-  rspMsg: ServerResponse,
-): Promise<void> {
-  const endpoint = reqMsg.url?.slice(1) as Endpoint
-  const method = EndpointMethod[endpoint]
-
-  let rsp: AnyRsp
-  if (method !== reqMsg.method) {
-    rsp = {error: 'not found', status: 404}
-  } else {
-    switch (endpoint) {
-      case Endpoint.GetCounter:
-        rsp = await routeGetCounter()
-        break
-      case Endpoint.IncCounter:
-        rsp = await routeInc(reqMsg)
-        break
-      case Endpoint.OnMenuNewPost:
-        rsp = await routeMenuNewPost()
-        break
-      case Endpoint.OnAppInstall:
-        rsp = await routeAppInstall()
-        break
-      default:
-        endpoint satisfies never
-        rsp = {error: 'not found', status: 404}
-        break
+async function route(req: IncomingMessage, rsp: ServerResponse): Promise<void> {
+  const path = req.url?.split('?', 1)[0]
+  const {postId, userId, username} = context
+  switch (`${req.method} ${path}`) {
+    case `GET ${Endpoint.Preview}`: {
+      const preview = postId && (await getPreview(postId, userId))
+      return preview
+        ? writeJson(rsp, preview)
+        : fail(rsp, 404, 'Workshop post not found.')
     }
+    case `GET ${Endpoint.Today}`: {
+      const today = postId && (await getToday(postId, userId))
+      return today
+        ? writeJson(rsp, today)
+        : fail(rsp, 404, 'Workshop post not found.')
+    }
+    case `GET ${Endpoint.Replay}`: {
+      const replay = postId && (await getReplay(postId, userId))
+      return replay
+        ? writeJson(rsp, replay)
+        : fail(rsp, 404, 'Workshop post not found.')
+    }
+    case `POST ${Endpoint.Result}`: {
+      if (!postId) return fail(rsp, 404, 'Workshop post not found.')
+      if (!userId) return fail(rsp, 401, 'Log in to play.')
+      const name = username || (await reddit.getCurrentUsername())
+      if (!name)
+        return fail(
+          rsp,
+          401,
+          'Couldn’t confirm your Reddit username. Log in again.',
+        )
+      return writeJson(
+        rsp,
+        await submitBench(postId, {id: userId, name}, await readLayout(req)),
+      )
+    }
+    case `POST ${Endpoint.Share}`:
+      if (!postId) return fail(rsp, 404, 'Workshop post not found.')
+      if (!userId) return fail(rsp, 401, 'Log in to post your bench card.')
+      return writeJson(rsp, await postReceipt(postId, userId))
+    case `GET ${Endpoint.Next}`: {
+      const current = await getDailyPost(utcDate())
+      return writeJson<NextPost>(rsp, {
+        url: current && current.id !== postId ? current.url : null,
+      })
+    }
+    case `POST ${Endpoint.NewPost}`: {
+      const post = await createDailyPost()
+      return writeJson<UiResponse>(
+        rsp,
+        post
+          ? {
+              showToast: {
+                text: 'Today’s workshop is open.',
+                appearance: 'success',
+              },
+              navigateTo: post.url,
+            }
+          : {
+              showToast: {
+                text: 'Today’s workshop is opening. Try again in a moment.',
+              },
+            },
+      )
+    }
+    case `POST ${Endpoint.Install}`:
+    case `POST ${Endpoint.Daily}`:
+      await createDailyPost()
+      return writeJson<TriggerResponse>(rsp, {})
+    default:
+      return fail(rsp, 404, 'Not found.')
   }
-
-  writeJson<PartialJsonValue>('status' in rsp ? rsp.status : 200, rsp, rspMsg)
 }
 
-async function routeGetCounter(): Promise<GetCounterRsp> {
-  const t3 = context.postId
-  if (!t3) throw Error('no t3')
-  return {count: await dbGetCounter(t3)}
-}
-
-async function routeInc(reqMsg: IncomingMessage): Promise<IncCounterRsp> {
-  const t3 = context.postId
-  if (!t3) throw Error('no t3')
-  const req = await readJson<IncCounterReq>(reqMsg)
-  return {count: await dbIncCounter(t3, req.amount)}
-}
-
-async function routeMenuNewPost(): Promise<UiResponse> {
-  const post = await reddit.submitCustomPost({title: context.appSlug})
-  return {
-    showToast: {text: `Post ${post.id} created.`, appearance: 'success'},
-    navigateTo: post.url,
+async function readLayout(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []
+  let bytes = 0
+  for await (const chunk of req) {
+    bytes += chunk.length
+    if (bytes <= 1024) chunks.push(chunk)
   }
+  if (bytes > 1024) throw new PlayError('Bench layout is too large.', 413)
+  try {
+    const body: unknown = JSON.parse(Buffer.concat(chunks).toString())
+    if (body && typeof body === 'object' && 'layout' in body) return body.layout
+  } catch {
+    // The same error covers malformed JSON and a missing layout.
+  }
+  throw new PlayError('Send a bench layout.', 400)
 }
 
-async function routeAppInstall(): Promise<TriggerResponse> {
-  await reddit.submitCustomPost({title: context.appSlug})
-  return {}
+function fail(rsp: ServerResponse, status: number, error: string) {
+  writeJson<ErrorResponse>(rsp, {error}, status)
 }
 
-async function readJson<T>(reqMsg: IncomingMessage): Promise<T> {
-  const chunks: Uint8Array[] = []
-  reqMsg.on('data', chunk => chunks.push(chunk))
-  await once(reqMsg, 'end')
-  return JSON.parse(`${Buffer.concat(chunks)}`)
-}
-
-function writeJson<T extends PartialJsonValue>(
-  status: number,
-  json: Readonly<T>,
-  rsp: ServerResponse,
-): void {
+function writeJson<T>(rsp: ServerResponse, json: T, status = 200): void {
   const body = JSON.stringify(json)
-  const len = Buffer.byteLength(body)
   rsp.writeHead(status, {
-    'Content-Length': len,
+    'Content-Length': Buffer.byteLength(body),
     'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
   })
   rsp.end(body)
 }

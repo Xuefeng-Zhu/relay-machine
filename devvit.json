@@ -1,13 +1,22 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "<% name %>",
+  "name": "APPNAME_TBD",
   "post": {
     "entrypoints": {
       "default": {
-        "entry": "splash.html"
+        "entry": "splash.html",
+        "height": "regular",
+        "styles": {
+          "backgroundColor": "#293f34ff",
+          "backgroundColorDark": "#293f34ff"
+        }
       },
       "game": {
-        "entry": "game.html"
+        "entry": "game.html",
+        "styles": {
+          "backgroundColor": "#293f34ff",
+          "backgroundColorDark": "#293f34ff"
+        }
       }
     }
   },
@@ -15,15 +24,32 @@
   "menu": {
     "items": [
       {
-        "label": "[<% name %>] New Post",
-        "description": "Create a new <% name %> post.",
+        "label": "Open today’s Relay Machine",
+        "description": "Create today’s workshop post or open the existing one.",
         "location": "subreddit",
-        "endpoint": "/internal/on/menu/new-post"
+        "endpoint": "/internal/on/menu/new-post",
+        "forUserType": "moderator"
       }
     ]
   },
   "triggers": {
     "onAppInstall": "/internal/on/app/install"
+  },
+  "scheduler": {
+    "tasks": {
+      "daily-post": {
+        "endpoint": "/internal/scheduler/daily-post",
+        "cron": "0 0 * * *"
+      }
+    }
+  },
+  "permissions": {
+    "redis": true,
+    "reddit": {
+      "enable": true,
+      "scope": "user",
+      "asUser": ["SUBMIT_COMMENT"]
+    }
   },
   "scripts": {
     "dev": "npm run watch"
