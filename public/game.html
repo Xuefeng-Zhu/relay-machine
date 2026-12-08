@@ -20,18 +20,20 @@
           >
           Relay Machine
         </div>
-        <button
-          class="sound"
-          id="sound"
-          type="button"
-          aria-pressed="true"
-          aria-label="Sound"
-        >
-          <span aria-hidden="true">♫</span
-          ><span id="sound-label" aria-hidden="true">Sound on</span>
-        </button>
+        <details class="mast-more" id="more">
+          <summary aria-label="More options">···</summary>
+          <button
+            class="sound"
+            id="sound"
+            type="button"
+            aria-pressed="true"
+            aria-label="Sound"
+          >
+            <span aria-hidden="true">♫</span
+            ><span id="sound-label" aria-hidden="true">Sound on</span>
+          </button>
+        </details>
       </header>
-      <p class="twist-chip workshop-twist" id="workshop-twist" hidden></p>
 
       <main id="workshop-main">
         <section class="screen loading" id="loading" aria-live="polite">
@@ -58,6 +60,10 @@
               ><span class="period">.</span>
             </h1>
             <p class="twist-chip" id="replay-twist" hidden></p>
+            <button id="skip" type="button" class="button primary replay-skip">
+              <span id="replay-next">Skip to build</span>
+              <span class="button-icon" aria-hidden="true">↗</span>
+            </button>
           </div>
           <figure class="replay-frame" id="replay-frame">
             <canvas
@@ -101,10 +107,6 @@
             >
               Find my bench
             </button>
-            <button id="skip" type="button" class="button primary wide">
-              <span id="replay-next"></span
-              ><span class="button-icon" aria-hidden="true">↗</span>
-            </button>
           </footer>
         </section>
 
@@ -116,8 +118,8 @@
         >
           <div class="heading">
             <p class="eyebrow">
-              <time id="start-date"></time><span class="eyebrow-line"></span>
-              Today’s puzzle
+              <time id="start-date"></time>
+              <span class="difficulty-chip" id="start-difficulty" hidden></span>
             </p>
             <h1 id="start-title" tabindex="-1">
               Your turn<span class="period">.</span>
@@ -125,6 +127,7 @@
             <p class="lede">
               Use up to three parts to guide the marble to the bell.
             </p>
+            <p class="twist-chip" id="start-twist" hidden></p>
           </div>
           <figure class="cover-frame">
             <div class="cover-art">
@@ -167,39 +170,40 @@
           <div class="play-heading">
             <div>
               <p class="eyebrow">
-                <time id="play-date"></time><span class="eyebrow-line"></span>
-                Today’s puzzle
+                <time id="play-date"></time>
+                <span
+                  class="difficulty-chip"
+                  id="play-difficulty"
+                  hidden
+                ></span>
               </p>
               <h1 id="play-title" tabindex="-1">
                 Build your bench<span class="period">.</span>
               </h1>
+              <p class="twist-chip" id="play-twist" hidden></p>
             </div>
           </div>
-          <ol class="chain" aria-label="Your place in tomorrow’s relay">
-            <li>
-              <span>Previous exit</span><strong id="previous-builder"></strong>
-            </li>
-            <li aria-current="step">
-              <span>Your bench</span><strong id="prospective-slot"></strong>
-            </li>
-            <li><span>Next inlet</span><strong>Next builder</strong></li>
-          </ol>
           <div class="bench" id="bench">
-            <div class="board" id="board">
-              <canvas
-                id="board-canvas"
-                width="708"
-                height="556"
-                aria-hidden="true"
-              ></canvas>
-              <!-- biome-ignore lint/a11y/useSemanticElements: Keep the grid and flex layout for this labeled control group. -->
-              <div
-                class="board-cells"
-                id="board-cells"
-                role="group"
-                aria-label="Placement grid. Use arrows to choose a square, Enter to place or edit, and Shift plus arrows to move a selected part."
-              ></div>
+            <div class="board-scroll" id="board-scroll">
+              <div class="board" id="board">
+                <canvas
+                  id="board-canvas"
+                  width="708"
+                  height="556"
+                  aria-hidden="true"
+                ></canvas>
+                <!-- biome-ignore lint/a11y/useSemanticElements: Keep the grid and flex layout for this labeled control group. -->
+                <div
+                  class="board-cells"
+                  id="board-cells"
+                  role="group"
+                  aria-label="Placement grid. Use arrows to choose a square, Enter to place or edit, and Shift plus arrows to move a selected part."
+                ></div>
+              </div>
             </div>
+            <p class="board-scroll-hint" id="board-scroll-hint" hidden>
+              Scroll board ↔
+            </p>
             <div class="ports">
               <span
                 ><i class="port-in" aria-hidden="true"></i
@@ -280,8 +284,12 @@
           <article class="receipt" id="receipt">
             <header class="receipt-head">
               <p class="eyebrow">
-                <time id="result-date"></time><span class="eyebrow-line"></span>
-                Bench locked in
+                <time id="result-date"></time>
+                <span
+                  class="difficulty-chip"
+                  id="result-difficulty"
+                  hidden
+                ></span>
               </p>
               <h1 id="result-title" tabindex="-1">Bench card</h1>
               <canvas
@@ -319,7 +327,7 @@
                   <dd id="result-style"></dd>
                 </div>
                 <div>
-                  <dt>Pass streak</dt>
+                  <dt>Lock-in streak</dt>
                   <dd id="result-streak"></dd>
                 </div>
               </dl>
@@ -340,7 +348,7 @@
                 >
               </div>
               <button id="share" class="button primary wide" type="button">
-                <span id="share-label">Post to comments</span>
+                <span id="share-label">Share to comments</span>
                 <span class="button-icon" aria-hidden="true">↗</span>
               </button>
               <p id="share-note" role="status">
@@ -352,6 +360,13 @@
                 aria-label="Share text to copy"
                 readonly
               ></textarea>
+              <button
+                id="join"
+                class="button secondary wide"
+                type="button"
+                aria-live="polite"
+                hidden
+              ></button>
             </footer>
           </article>
           <button

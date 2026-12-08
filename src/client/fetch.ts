@@ -1,6 +1,7 @@
 import {
   Endpoint,
   type ErrorResponse,
+  type JoinResponse,
   type NextPost,
   type Preview,
   type ReplayResponse,
@@ -39,6 +40,8 @@ export const getReplay = () => request<ReplayResponse>(Endpoint.Replay)
 export const getNextPost = () => request<NextPost>(Endpoint.Next)
 export const postResultComment = () =>
   request<ShareResponse>(Endpoint.Share, {method: 'POST'})
+export const joinSubreddit = () =>
+  request<JoinResponse>(Endpoint.Join, {method: 'POST'})
 export const submitResult = (layout: Placement[]) =>
   request<ResultResponse>(Endpoint.Result, {
     method: 'POST',

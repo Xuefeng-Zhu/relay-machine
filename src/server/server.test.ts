@@ -74,6 +74,8 @@ let commentMode: 'user' | 'app'
 let deleted: number
 let sticky: boolean
 let losePublishResponse: boolean
+let subscriptions: number
+let failSubscription: boolean
 let conflicts: number
 let overlap: boolean
 let release: (() => void) | undefined
@@ -184,6 +186,11 @@ before(async () => {
   )
   mock.method(reddit, 'getNewPosts', () => ({all: async () => posts}))
   mock.method(reddit, 'getComments', () => ({all: async () => []}))
+  mock.method(reddit, 'subscribeToCurrentSubreddit', async () => {
+    assert.ok(context.userId)
+    subscriptions++
+    if (failSubscription) throw new Error('Subscription unavailable')
+  })
   mock.method(
     reddit,
     'submitComment',
@@ -230,6 +237,8 @@ beforeEach(() => {
   overlap = false
   release = undefined
   losePublishResponse = false
+  subscriptions = 0
+  failSubscription = false
 })
 
 afterEach(() => mock.timers.reset())
@@ -349,7 +358,7 @@ test('validates layouts, re-simulates outcomes and returns the original receipt 
   const failed: ResultResponse = await (await commit('Alice', [])).json()
   assert.notEqual(failed.result.status, 'passed')
   assert.equal(failed.result.slot, 1)
-  assert.equal(failed.result.streak, 0)
+  assert.equal(failed.result.streak, 1)
   assert.deepEqual(await (await commit('Alice')).json(), failed)
   setValues(initialEdition(otherPost, {date, puzzle, previousPost: null}))
   assert.equal((await commit('Alice', layout, otherPost)).status, 409)
@@ -425,6 +434,58 @@ test('a quiet day keeps its real replay available alongside the workshop demo', 
   assert.equal(replay.alternate?.ownIndex, 0)
 })
 
+test('a gap counts toward consecutive UTC lock-ins and a skipped day resets the count', async () => {
+  await install()
+  const {result}: ResultResponse = await (await commit('Alice', [])).json()
+  setValue('streak:t2_Alice', JSON.stringify({date, count: 0}))
+  setValue(
+    `relay:${yesterdayPost}:user:t2_Alice`,
+    JSON.stringify({...result, streak: 0}),
+  )
+  const legacy: Today = await (
+    await request(Endpoint.Today, {post: yesterdayPost, user: 'Alice'})
+  ).json()
+  assert.equal(legacy.result?.streak, 1)
+  midnight()
+  await request(Endpoint.Daily, {method: 'POST'})
+  const before: Today = await (
+    await request(Endpoint.Today, {post: todayPost, user: 'Alice'})
+  ).json()
+  assert.equal(before.streak, 1)
+  const next: ResultResponse = await (
+    await commit('Alice', [], todayPost)
+  ).json()
+  assert.equal(next.result.streak, 2)
+  assert.deepEqual(JSON.parse(getValue('streak:t2_Alice') ?? ''), {
+    date: '2026-12-08',
+    count: 2,
+    lockIns: true,
+  })
+  mock.timers.setTime(Date.parse('2026-12-10'))
+  await request(Endpoint.Daily, {method: 'POST'})
+  const reset: ResultResponse = await (
+    await commit('Alice', [], 't3_post3')
+  ).json()
+  assert.equal(reset.result.streak, 1)
+})
+
+test('joining uses the current subreddit and lets the player retry a failed call', async () => {
+  await install()
+  const today: Today = await (
+    await request(Endpoint.Today, {post: yesterdayPost})
+  ).json()
+  assert.equal(today.subredditName, 'workshop')
+  const join = (user?: string) =>
+    request(Endpoint.Join, {post: yesterdayPost, user, method: 'POST'})
+  assert.equal((await join()).status, 401)
+  assert.equal(subscriptions, 0)
+  failSubscription = true
+  assert.deepEqual(await (await join('Alice')).json(), {joined: false})
+  failSubscription = false
+  assert.deepEqual(await (await join('Alice')).json(), {joined: true})
+  assert.equal(subscriptions, 2)
+})
+
 test('validates the golden exit and carries the badge and edition twist into sharing and replay', async () => {
   const goldenDate = '2026-12-11'
   mock.timers.setTime(Date.parse(goldenDate))
@@ -457,6 +518,7 @@ test('validates the golden exit and carries the badge and edition twist into sha
   const comment = comments[1]
   assert.ok(comment && 'text' in comment)
   assert.ok(comment.text.includes(twistText(twist)))
+  assert.ok(comment.text.includes('Friday · Hard'))
   assert.ok(comment.text.includes('★ Golden'))
 
   const nextDate = shiftDate(goldenDate, 1)

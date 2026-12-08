@@ -31,11 +31,12 @@ import {
   type Snap,
 } from './art.ts'
 import {type BenchCell, isEmptyCell, movePart, partAt} from './bench.ts'
-import {element as $, showTwist} from './dom.ts'
+import {element as $, showDifficulty, showTwist} from './dom.ts'
 import {
   getNextPost,
   getReplay,
   getToday,
+  joinSubreddit,
   postResultComment,
   RequestError,
   submitResult,
@@ -62,14 +63,16 @@ const screens = document.querySelectorAll<HTMLElement>('.screen')
 const tokens = new Map<PartType, HTMLButtonElement>()
 const cells: BoardCell[] = []
 const soundKey = 'relay:sound'
+const fittedKey = 'relay:first-part'
 const moveHint = 'Tap a square or drag to move it.'
 
 let today: Today
-let opening: Replay
-let alternate: Replay | null
+let machines: Promise<{opening: Replay; alternate: Replay | null}> | undefined
 let replay: Replay
 let screen = 'loading'
 let animation = 0
+let replayTimer = 0
+let panFrame = 0
 let countdownInterval = 0
 let replayView: {time: number; options: ReplayDrawOptions} | undefined
 let layout: Placement[] = []
@@ -87,6 +90,27 @@ let sound = true
 let audio: AudioContext | undefined
 let nextUrl: string | null = null
 let checkNextAt = 0
+let joined = false
+let joining = false
+
+function hasFlag(key: string) {
+  try {
+    return localStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
+}
+
+function setFlag(key: string) {
+  try {
+    localStorage.setItem(key, '1')
+  } catch {
+    // The current session can still play.
+  }
+}
+
+const seenReplayKey = () => `relay:replay-seen:${today.date}`
+let firstFit = !hasFlag(fittedKey)
 
 try {
   sound = localStorage.getItem(soundKey) !== 'off'
@@ -97,11 +121,27 @@ try {
 function show(id: string, focus = true) {
   cancelAnimationFrame(animation)
   clearInterval(countdownInterval)
+  clearTimeout(replayTimer)
+  $<HTMLDetailsElement>('more').open = false
   screen = id
   for (const section of screens) section.hidden = section.id !== id
   $('workshop-main').scrollTop = 0
   if (focus)
     document.getElementById(`${id}-title`)?.focus({preventScroll: true})
+}
+
+function canBuild() {
+  return today.open && today.signedIn && today.date === utcDate()
+}
+
+function openBench(focus = true) {
+  show('play', focus)
+  message(
+    guide
+      ? 'Tap the outlined square to fit a part.'
+      : 'Guide the marble to the bell.',
+  )
+  updateBench()
 }
 
 function activateSound() {
@@ -187,7 +227,9 @@ function startScreen(focus: boolean) {
 }
 
 function leaveReplay(focus = true) {
+  setFlag(seenReplayKey())
   if (today.result) showResult(focus)
+  else if (canBuild()) openBench(focus)
   else startScreen(focus)
 }
 
@@ -245,9 +287,6 @@ function stillReplay(index: number) {
   renderReplay(Math.max(0, tick), {viewIndex: index})
   labelReplayBench(index, false)
   $('replay-progress').hidden = true
-  $('replay-next').textContent = today.result
-    ? 'Back to your result'
-    : 'Today’s puzzle'
 }
 
 function playReplay(focus = true) {
@@ -276,7 +315,11 @@ function playReplay(focus = true) {
   $('replay-find').hidden = replay.ownIndex < 0
   $('replay-progress').hidden = false
   $('replay-meter').style.transform = 'scaleX(0)'
-  $('replay-next').textContent = 'Skip replay'
+  $('replay-next').textContent = today.result
+    ? 'Back to result'
+    : today.open
+      ? 'Skip to build'
+      : 'Today’s puzzle'
   $('replay-caption').textContent = replay.demo
     ? 'See how the workshop’s benches pass the marble.'
     : 'Watch the handoff, then build a bench for tomorrow.'
@@ -290,6 +333,7 @@ function playReplay(focus = true) {
       : gap
         ? `${replay.passing.length} benches linked before the first gap.`
         : 'The marble made it all the way to the bell.'
+    replayTimer = window.setTimeout(finishReplay, 2200)
     return
   }
 
@@ -339,15 +383,17 @@ function playReplay(focus = true) {
       $('replay-caption').textContent = gap
         ? `The marble stopped at ${replay.ownIndex === replay.passing.length ? 'your open gap' : `u/${gap.builder}’s open gap`}.`
         : 'The marble made it all the way to the bell.'
-      $('replay-next').textContent = today.result
-        ? 'See your result'
-        : 'Today’s puzzle'
       tone(gap ? 'thud' : 'bell', 0.55)
     }
     if (elapsed < totalDuration) animation = requestAnimationFrame(frame)
-    else leaveReplay($('replay').contains(document.activeElement))
+    else finishReplay()
   }
   animation = requestAnimationFrame(frame)
+}
+
+function finishReplay() {
+  const focus = document.activeElement
+  leaveReplay(focus === document.body || $('replay').contains(focus))
 }
 
 function cellAt(x: number, y: number): BoardCell {
@@ -459,12 +505,21 @@ function showPreview(cell: BoardCell | null) {
 }
 
 function landPart(part: Placement, keepEditing = false) {
+  const showRunHint = firstFit
+  if (firstFit) setFlag(fittedKey)
+  firstFit = false
   run = null
   guide = null
   preview = null
   selected = null
   editing = keepEditing ? part : null
-  message(editing ? moveHint : 'Part fitted. Tap it to move or edit.')
+  message(
+    editing
+      ? moveHint
+      : showRunHint
+        ? 'Run the marble.'
+        : 'Part fitted. Tap it to move or edit.',
+  )
   tone('wood', 0.64)
   haptic(14)
   if (reducedMotion.matches) {
@@ -552,11 +607,28 @@ function partHint(type: PartType) {
   return PARTS[type].hint
 }
 
-function dragCell(event: PointerEvent) {
-  const button = document
-    .elementFromPoint(event.clientX, event.clientY)
-    ?.closest<HTMLElement>('.cell')
+function dragCell(x: number, y: number) {
+  const button = document.elementFromPoint(x, y)?.closest<HTMLElement>('.cell')
   return cells[Number(button?.dataset.index)] ?? null
+}
+
+function panBoard(x: number, y: number) {
+  cancelAnimationFrame(panFrame)
+  const board = $('board-scroll')
+  const box = board.getBoundingClientRect()
+  if (y < box.top || y > box.bottom || x < box.left || x > box.right) return
+  const edge = 26
+  const step = x < box.left + edge ? -6 : x > box.right - edge ? 6 : 0
+  if (!step) return
+  function frame() {
+    if (!drag?.active) return
+    const before = board.scrollLeft
+    board.scrollLeft += step
+    if (board.scrollLeft === before) return
+    showPreview(dragCell(x, y))
+    panFrame = requestAnimationFrame(frame)
+  }
+  panFrame = requestAnimationFrame(frame)
 }
 
 function startDrag(
@@ -595,16 +667,22 @@ function moveDrag(event: PointerEvent) {
       editPart(part)
     }
   }
-  if (drag.active) showPreview(dragCell(event))
+  if (drag.active) {
+    const {clientX, clientY} = event
+    showPreview(dragCell(clientX, clientY))
+    panBoard(clientX, clientY)
+  }
 }
 
 function endDrag(event: PointerEvent) {
   if (event.pointerId !== drag?.id) return
   const {active, button, source} = drag
   drag = null
+  cancelAnimationFrame(panFrame)
   if (!active) return
   draggedButton = button
-  const cell = event.type === 'pointerup' ? dragCell(event) : null
+  const cell =
+    event.type === 'pointerup' ? dragCell(event.clientX, event.clientY) : null
   if (source.kind === 'board' && source.part === editing && moveTo(cell)) return
   if (source.kind === 'tray' && selected === source.type && canPlace(cell)) {
     place(cell)
@@ -615,16 +693,12 @@ function endDrag(event: PointerEvent) {
 }
 
 function initBench() {
-  const {puzzle, community} = today
+  const {puzzle} = today
   const {twist} = puzzle
   $('entry-label').textContent =
     `Inlet · row ${puzzle.entry.row + 1} · ${puzzle.entry.speed === 2 ? 'fast' : 'slow'}`
   $('exit-label').textContent =
     `Bell · row ${puzzle.exit.row + 1}${twist?.kind === 'golden-bell' ? ` · Gold · row ${twist.row + 1}` : ''}`
-  $('previous-builder').textContent = community.lastBuilder
-    ? `u/${community.lastBuilder}`
-    : 'Start of relay'
-  $('prospective-slot').textContent = 'Next open slot'
 
   for (let y = 0; y < ROWS; y++) {
     for (let x = 0; x < COLS; x++) {
@@ -653,8 +727,14 @@ function initBench() {
       $('board-cells').append(button)
     }
   }
-  guide = cellAt(0, puzzle.entry.row)
-  setCellFocus(guide)
+  const first = simulate(puzzle, [], false).visited[0]
+  const initialCell = first
+    ? cellAt(first.x, first.y)
+    : cells.find(cell => !cell.fixed)
+  if (initialCell) {
+    guide = firstFit ? initialCell : null
+    setCellFocus(initialCell)
+  }
   $('board-cells').addEventListener('pointerleave', () => {
     if (!drag?.active) showPreview(null)
   })
@@ -864,6 +944,7 @@ function showResult(focus = true) {
   const {community} = today
   const passed = entry.status === 'passed'
   $('result-golden').hidden = !entry.golden
+  showDifficulty('result-difficulty', today.date)
   showTwist('result-twist', today.puzzle.twist)
   $('receipt').dataset.status = passed ? 'pass' : 'fail'
   $('result-title').replaceChildren(
@@ -889,6 +970,7 @@ function showResult(focus = true) {
         ? `Your bench was #${entry.position} in the next machine.`
         : `Your bench left gap #${entry.position} in the next machine.`
   updateShare()
+  updateJoin()
   $('share-fallback').hidden = true
   show('result', focus)
   const attempt = simulate(today.puzzle, entry.layout)
@@ -935,10 +1017,33 @@ function updateShare() {
   $<HTMLButtonElement>('share').disabled = today.shared
   $('share-label').textContent = today.shared
     ? 'Posted to comments'
-    : 'Post to comments'
+    : 'Share to comments'
   $('share-note').textContent = today.shared
     ? 'Your bench card is in the comments.'
     : 'Shares a spoiler-free bench card.'
+}
+
+function updateJoin() {
+  const button = $<HTMLButtonElement>('join')
+  button.hidden = !today.signedIn || !today.subredditName
+  button.disabled = joining || joined
+  button.textContent = joined
+    ? 'Joined'
+    : `Join r/${today.subredditName} for tomorrow’s machine`
+}
+
+async function join() {
+  if (joining || joined) return
+  joining = true
+  updateJoin()
+  try {
+    joined = (await joinSubreddit()).joined
+  } catch {
+    // The player can retry from the same card.
+  } finally {
+    joining = false
+    updateJoin()
+  }
 }
 
 async function share() {
@@ -1003,6 +1108,7 @@ $('sound').addEventListener('click', () => {
 $('replay-frame').addEventListener('pointerdown', activateSound)
 $('replay-find').addEventListener('click', () => {
   cancelAnimationFrame(animation)
+  clearTimeout(replayTimer)
   stillReplay(replay.ownIndex)
   setReplayFlag('Your handoff', 'still')
   $('replay-find').hidden = true
@@ -1019,6 +1125,11 @@ new ResizeObserver(() => {
 new ResizeObserver(() => {
   if (screen === 'start') drawCover($<HTMLCanvasElement>('cover-canvas'))
 }).observe($<HTMLCanvasElement>('cover-canvas'))
+const boardScroll = $('board-scroll')
+new ResizeObserver(() => {
+  $('board-scroll-hint').hidden =
+    boardScroll.scrollWidth <= boardScroll.clientWidth
+}).observe(boardScroll)
 reducedMotion.addEventListener('change', () => {
   if (screen === 'replay' && reducedMotion.matches) playReplay(false)
 })
@@ -1027,10 +1138,19 @@ $('skip').addEventListener('click', () => {
   leaveReplay()
 })
 for (const id of ['replay-again', 'result-replay'])
-  $(id).addEventListener('click', () => {
+  $<HTMLButtonElement>(id).addEventListener('click', async event => {
+    const button = $<HTMLButtonElement>(id)
     activateSound()
-    replay = alternate ?? opening
-    playReplay()
+    button.disabled = true
+    try {
+      await openReplay(true, true)
+    } catch {
+      const label = button.querySelector('.replay-link-label')
+      if (label) label.textContent = 'Retry replay'
+    } finally {
+      button.disabled = false
+      if (event.detail === 0 && screen !== 'replay') button.focus()
+    }
   })
 $('start-button').addEventListener('click', () => {
   if (!today.open || today.date !== utcDate()) {
@@ -1042,15 +1162,7 @@ $('start-button').addEventListener('click', () => {
     return
   }
   activateSound()
-  show('play')
-  message(
-    guide
-      ? today.puzzle.twist
-        ? 'Check the twist, then tap the outline.'
-        : 'Tap the outlined square to fit your first part.'
-      : 'Fit a part or run the marble.',
-  )
-  updateBench()
+  openBench()
 })
 $('clear').addEventListener('click', () => {
   activateSound()
@@ -1120,6 +1232,7 @@ $('play').addEventListener('keydown', event => {
 $('run').addEventListener('click', playTest)
 $('commit').addEventListener('click', () => void commit())
 $('share').addEventListener('click', () => void share())
+$('join').addEventListener('click', () => void join())
 
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && screen === 'result') updateCountdown()
@@ -1138,33 +1251,50 @@ $('new-puzzle').addEventListener('click', event => {
   if (nextUrl) navigateTo(nextUrl)
 })
 
+async function openReplay(focus: boolean, preferCommunity = false) {
+  machines ??= getReplay()
+    .then(({opening, alternate}) => ({
+      opening: makeReplay(opening),
+      alternate: alternate ? makeReplay(alternate) : null,
+    }))
+    .catch(error => {
+      machines = undefined
+      throw error
+    })
+  const {opening, alternate} = await machines
+  replay = (preferCommunity && alternate) || opening
+  for (const label of document.querySelectorAll('.replay-link-label')) {
+    label.textContent =
+      opening.demo && !alternate
+        ? 'Watch the workshop demo'
+        : 'Watch yesterday’s relay'
+  }
+  playReplay(focus)
+}
+
 async function openWorkshop() {
   try {
     $('loading-message').textContent = 'Opening the workshop…'
     $('retry-workshop').hidden = true
-    const [current, machines] = await Promise.all([getToday(), getReplay()])
-    today = current
-    showTwist(
-      'workshop-twist',
-      today.puzzle.twist,
-      today.open ? 'Today’s twist: ' : 'Twist: ',
-    )
-    opening = makeReplay(machines.opening)
-    alternate = machines.alternate ? makeReplay(machines.alternate) : null
-    replay = opening
-    for (const label of document.querySelectorAll('.replay-link-label')) {
-      label.textContent =
-        opening.demo && !alternate
-          ? 'Watch the workshop demo'
-          : 'Watch yesterday’s relay'
+    today = await getToday()
+    firstFit = firstFit && today.streak === 0
+    for (const id of ['start', 'play']) {
+      showDifficulty(`${id}-difficulty`, today.date)
+      showTwist(`${id}-twist`, today.puzzle.twist)
     }
     for (const id of ['start-date', 'play-date', 'result-date'])
       setDate(id, today.date)
-    if (today.result) showResult(false)
-    else {
-      if (today.open && today.signedIn) initBench()
-      playReplay(false)
+    if (today.result) {
+      showResult(false)
+      return
     }
+    if (canBuild()) initBench()
+    if (hasFlag(seenReplayKey())) leaveReplay(false)
+    else
+      await openReplay(false).catch(() => {
+        if (canBuild()) openBench(false)
+        else startScreen(false)
+      })
   } catch (error) {
     $('loading-message').textContent =
       `The workshop couldn’t open. ${error instanceof Error ? error.message : 'Try again.'}`

@@ -4,7 +4,9 @@ import type {TriggerResponse, UiResponse} from '@devvit/web/shared'
 import {
   Endpoint,
   type ErrorResponse,
+  type JoinResponse,
   type NextPost,
+  type Today,
   utcDate,
 } from '../shared/api.ts'
 import {getPreview, getReplay, getToday, PlayError, submitBench} from './db.ts'
@@ -32,7 +34,7 @@ export async function onReq(
 
 async function route(req: IncomingMessage, rsp: ServerResponse): Promise<void> {
   const path = req.url?.split('?', 1)[0]
-  const {postId, userId, username} = context
+  const {postId, userId, username, subredditName} = context
   switch (`${req.method} ${path}`) {
     case `GET ${Endpoint.Preview}`: {
       const preview = postId && (await getPreview(postId, userId))
@@ -43,7 +45,7 @@ async function route(req: IncomingMessage, rsp: ServerResponse): Promise<void> {
     case `GET ${Endpoint.Today}`: {
       const today = postId && (await getToday(postId, userId))
       return today
-        ? writeJson(rsp, today)
+        ? writeJson<Today>(rsp, {...today, subredditName})
         : fail(rsp, 404, 'Workshop post not found.')
     }
     case `GET ${Endpoint.Replay}`: {
@@ -71,6 +73,15 @@ async function route(req: IncomingMessage, rsp: ServerResponse): Promise<void> {
       if (!postId) return fail(rsp, 404, 'Workshop post not found.')
       if (!userId) return fail(rsp, 401, 'Log in to post your bench card.')
       return writeJson(rsp, await postReceipt(postId, userId))
+    case `POST ${Endpoint.Join}`: {
+      if (!postId) return fail(rsp, 404, 'Workshop post not found.')
+      if (!userId) return fail(rsp, 401, 'Log in to join.')
+      const joined = await reddit.subscribeToCurrentSubreddit().then(
+        () => true,
+        () => false,
+      )
+      return writeJson<JoinResponse>(rsp, {joined})
+    }
     case `GET ${Endpoint.Next}`: {
       const current = await getDailyPost(utcDate())
       return writeJson<NextPost>(rsp, {

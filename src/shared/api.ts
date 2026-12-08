@@ -1,4 +1,5 @@
 import {
+  difficultyText,
   type Outcome,
   PART_LIMIT,
   type Placement,
@@ -13,6 +14,7 @@ export const Endpoint = {
   Replay: '/api/replay',
   Result: '/api/result',
   Share: '/api/share',
+  Join: '/api/join',
   Next: '/api/next',
   NewPost: '/internal/on/menu/new-post',
   Install: '/internal/on/app/install',
@@ -57,6 +59,7 @@ export type Today = Preview & {
   result: Result | null
   streak: number
   shared: boolean
+  subredditName: string
 }
 
 export type ReplaySegment = {
@@ -80,6 +83,7 @@ export type ReplayResponse = {
 export type ResultResponse = {result: Result; community: Community}
 export type NextPost = {url: string | null}
 export type ShareResponse = {status: 'posted' | 'copy'}
+export type JoinResponse = {joined: boolean}
 export type ErrorResponse = {error: string}
 
 export function dayCount(days: number) {
@@ -89,8 +93,9 @@ export function dayCount(days: number) {
 export function shareText(date: string, result: Result, twist?: Twist) {
   const count = result.layout.length
   const pieces = '🟫'.repeat(count) + '▫️'.repeat(PART_LIMIT - count)
+  const difficulty = difficultyText(date)
   return [
-    `Relay Machine · ${date}`,
+    `Relay Machine · ${date}${difficulty ? ` · ${difficulty}` : ''}`,
     `🟢 ${pieces} ${result.status === 'passed' ? '🔔' : '🕳️'} · ${count}/${PART_LIMIT} parts${result.golden ? ' · ★ Golden' : ''}`,
     ...(twist ? [twistText(twist)] : []),
     `Style ${result.style.toFixed(1)} · Streak ${dayCount(result.streak)}`,

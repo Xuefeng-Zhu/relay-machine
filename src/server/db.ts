@@ -20,7 +20,8 @@ import {
 } from '../shared/machine.ts'
 
 type Edition = {date: string; puzzle: Puzzle; previousPost: T3 | null}
-type Streak = {date: string; count: number}
+type Streak = {date: string; count: number; lockIns?: true}
+type StoredResult = Result & {lockIns?: true}
 type Bench = {userId: string; builder: string; result: Result}
 export type Builder = {id: string; name: string}
 
@@ -77,7 +78,7 @@ export async function getPreview(
 export async function getToday(
   postId: T3,
   userId?: string,
-): Promise<Today | null> {
+): Promise<Omit<Today, 'subredditName'> | null> {
   const keys = [editionKey(postId), communityKey(postId)]
   if (userId)
     keys.push(
@@ -88,8 +89,10 @@ export async function getToday(
   const [rawEdition, rawCommunity, rawResult, rawStreak, shared] =
     await redis.mGet(keys)
   if (!rawEdition || !rawCommunity) return null
-  const {date, puzzle} = decode<Edition>(rawEdition)
-  const result = rawResult ? decode<Result>(rawResult) : null
+  const edition = decode<Edition>(rawEdition)
+  const {date, puzzle} = edition
+  const result =
+    rawResult && userId ? await readResult(rawResult, edition, userId) : null
   const prior = rawStreak ? decode<Streak>(rawStreak) : null
   return {
     date,
@@ -101,9 +104,57 @@ export async function getToday(
     puzzle,
     result,
     streak:
-      result?.streak ?? (prior?.date === shiftDate(date, -1) ? prior.count : 0),
+      result?.streak ??
+      (userId ? await priorLockIns(edition, userId, prior) : 0),
     shared: shared === 'posted',
   }
+}
+
+async function priorLockIns(
+  edition: Edition,
+  userId: string,
+  prior: Streak | null,
+) {
+  if (prior?.date !== shiftDate(edition.date, -1)) return 0
+  if (prior.lockIns) return prior.count
+  return Math.max(await countPreviousLocks(edition, userId), prior.count, 1)
+}
+
+async function countPreviousLocks(edition: Edition, userId: string) {
+  // Older streaks counted passes. The receipts also record locked-in gaps.
+  let date = shiftDate(edition.date, -1)
+  let post = edition.previousPost
+  let count = 0
+  while (post) {
+    const [rawEdition, receipt] = await redis.mGet([
+      editionKey(post),
+      receiptKey(post, userId),
+    ])
+    if (!rawEdition || !receipt) break
+    const previous = decode<Edition>(rawEdition)
+    if (previous.date !== date) break
+    const result = decode<StoredResult>(receipt)
+    if (result.lockIns) return count + result.streak
+    count++
+    date = shiftDate(date, -1)
+    post = previous.previousPost
+  }
+  return count
+}
+
+async function readResult(
+  raw: string,
+  edition: Edition,
+  userId: string,
+): Promise<Result> {
+  const {lockIns, ...result} = decode<StoredResult>(raw)
+  if (!lockIns) {
+    result.streak = Math.max(
+      result.streak,
+      1 + (await countPreviousLocks(edition, userId)),
+    )
+  }
+  return result
 }
 
 export async function getReplay(
@@ -164,11 +215,11 @@ export async function getReceipt(postId: T3, userId: string) {
     receiptKey(postId, userId),
   ])
   if (!rawEdition || !rawResult) return null
-  const {date, puzzle} = decode<Edition>(rawEdition)
+  const edition = decode<Edition>(rawEdition)
   return {
-    date,
-    twist: puzzle.twist,
-    result: decode<Result>(rawResult),
+    date: edition.date,
+    twist: edition.puzzle.twist,
+    result: await readResult(rawResult, edition, userId),
   }
 }
 
@@ -188,7 +239,8 @@ export async function submitBench(
 ): Promise<ResultResponse> {
   const rawEdition = await redis.get(editionKey(postId))
   if (!rawEdition) throw new PlayError('Workshop post not found.', 404)
-  const {date, puzzle} = decode<Edition>(rawEdition)
+  const edition = decode<Edition>(rawEdition)
+  const {date, puzzle} = edition
   const summary = communityKey(postId)
   const receipt = receiptKey(postId, builder.id)
   const streak = streakKey(builder.id)
@@ -207,7 +259,11 @@ export async function submitBench(
         await redis.mGet([slot, receipt, streak, closed, summary])
       if (!rawSummary) throw new PlayError('Workshop post not found.', 404)
       const community = decode<Community>(rawSummary)
-      if (rawResult) return {result: decode<Result>(rawResult), community}
+      if (rawResult)
+        return {
+          result: await readResult(rawResult, edition, builder.id),
+          community,
+        }
 
       const previous = rawStreak ? decode<Streak>(rawStreak) : null
       if (sealed || date !== utcDate() || (previous && previous.date >= date)) {
@@ -236,11 +292,7 @@ export async function submitBench(
         if (golden) verified.golden = true
       }
       const passed = verified.status === 'passed'
-      const count = passed
-        ? previous?.date === shiftDate(date, -1)
-          ? previous.count + 1
-          : 1
-        : 0
+      const count = 1 + (await priorLockIns(edition, builder.id, previous))
       const result: Result = {
         ...verified,
         slot: Number(rawSlot ?? 0) + 1,
@@ -264,8 +316,11 @@ export async function submitBench(
       })
       await txn.mSet({
         [summary]: JSON.stringify(updated),
-        [receipt]: JSON.stringify(result),
-        [streak]: JSON.stringify({date, count} satisfies Streak),
+        [receipt]: JSON.stringify({
+          ...result,
+          lockIns: true,
+        } satisfies StoredResult),
+        [streak]: JSON.stringify({date, count, lockIns: true} satisfies Streak),
       })
       if (date !== utcDate())
         throw new PlayError(

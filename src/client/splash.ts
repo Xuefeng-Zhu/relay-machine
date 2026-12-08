@@ -1,7 +1,7 @@
 import {requestExpandedMode} from '@devvit/web/client'
 import {dayStart} from '../shared/api.ts'
 import {drawCover} from './art.ts'
-import {element, showTwist} from './dom.ts'
+import {element, showDifficulty, showTwist} from './dom.ts'
 import {getPreview} from './fetch.ts'
 
 const canvas = element<HTMLCanvasElement>('feed-canvas')
@@ -19,7 +19,8 @@ async function refresh() {
     const time = element<HTMLTimeElement>('feed-date')
     time.dateTime = date
     time.textContent = formatted
-    showTwist('feed-twist', twist, open ? 'Today’s twist: ' : 'Twist: ')
+    showDifficulty('feed-difficulty', date)
+    showTwist('feed-twist', twist)
 
     const {attempts, passing} = community
     const benchCount = `${passing} ${passing === 1 ? 'bench' : 'benches'} linked`

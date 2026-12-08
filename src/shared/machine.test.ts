@@ -3,6 +3,8 @@ import {test} from 'node:test'
 import {workshopDemo} from './demo.ts'
 import {
   COLS,
+  DIFFICULTY_START,
+  difficultyText,
   findSolutions,
   generatePuzzle,
   isDateKey,
@@ -48,11 +50,47 @@ test('daily seeds produce deterministic, solvable benches and traces', () => {
   assert.ok(boards.size >= dates.length - 3)
 })
 
-test('the December 7 edition stays byte-for-byte compatible', () => {
+test('the December 7 and 8 editions stay byte-for-byte compatible', () => {
   assert.equal(
     JSON.stringify(generatePuzzle('2026-12-07')),
     '{"date":"2026-12-07","entry":{"row":4,"speed":2},"exit":{"row":3},"tray":["lift","drop","spring","fan","peg"],"blocks":[{"x":3,"y":4},{"x":4,"y":4},{"x":7,"y":5},{"x":8,"y":5},{"x":8,"y":0},{"x":8,"y":6},{"x":2,"y":2},{"x":8,"y":7},{"x":4,"y":2},{"x":4,"y":3},{"x":6,"y":2},{"x":6,"y":4},{"x":3,"y":7},{"x":4,"y":7}]}',
   )
+  assert.equal(
+    JSON.stringify(generatePuzzle('2026-12-08')),
+    '{"date":"2026-12-08","entry":{"row":5,"speed":2},"exit":{"row":5},"tray":["lift","drop","spring","fan","peg"],"blocks":[{"x":2,"y":5},{"x":3,"y":5},{"x":7,"y":6},{"x":8,"y":6},{"x":1,"y":1},{"x":4,"y":7},{"x":2,"y":1},{"x":2,"y":4},{"x":6,"y":1},{"x":8,"y":1},{"x":4,"y":4},{"x":8,"y":0},{"x":3,"y":0},{"x":8,"y":3}],"twist":{"kind":"slick-rails"}}',
+  )
+  assert.equal(difficultyText('2026-12-08'), '')
+})
+
+test('90 daily boards get tighter through the week and stay solvable with their twist', () => {
+  const postsByDay = Array.from({length: 7}, () => [] as number[])
+  for (let offset = 0; offset < 90; offset++) {
+    const date = shiftDate(DIFFICULTY_START, offset)
+    const puzzle = generatePuzzle(date)
+    const weekday = (new Date(date).getUTCDay() + 6) % 7
+    const [solution] = findSolutions(puzzle)
+    assert.ok(puzzle.twist, date)
+    assert.ok(
+      solution && solution.length >= 1 && solution.length <= PART_LIMIT,
+      date,
+    )
+    if (weekday < 2) assert.ok(solution.length <= 2, date)
+    if (weekday >= 4) assert.equal(solution.length, PART_LIMIT, date)
+    assert.equal(
+      simulate(puzzle, validateLayout(puzzle, solution)).status,
+      'passed',
+      date,
+    )
+    postsByDay[weekday]?.push(puzzle.blocks.length)
+  }
+  let previousAverage = 0
+  for (const posts of postsByDay) {
+    const average = posts.reduce((sum, count) => sum + count, 0) / posts.length
+    assert.ok(average > previousAverage)
+    previousAverage = average
+  }
+  assert.equal(difficultyText('2026-12-13'), 'Sunday · Hard')
+  assert.equal(difficultyText('2026-12-15'), 'Tuesday · Easy')
 })
 
 test('60 days of twists stay distinct from the previous day and solvable', () => {

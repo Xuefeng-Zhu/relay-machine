@@ -1,4 +1,4 @@
-import {type Twist, twistText} from '../shared/machine.ts'
+import {difficultyText, type Twist, twistText} from '../shared/machine.ts'
 
 const twistIcons: Record<Twist['kind'], string> = {
   updraft: '↑',
@@ -24,4 +24,10 @@ export function showTwist(id: string, twist?: Twist, label = '') {
   icon.setAttribute('aria-hidden', 'true')
   icon.textContent = twistIcons[twist.kind]
   chip.replaceChildren(icon, document.createTextNode(label + twistText(twist)))
+}
+
+export function showDifficulty(id: string, date: string) {
+  const chip = element(id)
+  chip.textContent = difficultyText(date)
+  chip.hidden = !chip.textContent
 }

@@ -3,7 +3,29 @@ export const COLS = 10
 export const ROWS = 8
 export const PART_LIMIT = 3
 export const TWIST_START = '2026-12-08'
+export const DIFFICULTY_START = '2026-12-09'
 const CELL_TIME = 2
+
+const weeklyCurve = [
+  {day: 'Sunday', level: 'Hard', parts: 3, posts: 24},
+  {day: 'Monday', level: 'Easy', parts: 1, posts: 4},
+  {day: 'Tuesday', level: 'Easy', parts: 2, posts: 7},
+  {day: 'Wednesday', level: 'Medium', parts: 2, posts: 10},
+  {day: 'Thursday', level: 'Medium', parts: 2, posts: 13},
+  {day: 'Friday', level: 'Hard', parts: 3, posts: 17},
+  {day: 'Saturday', level: 'Hard', parts: 3, posts: 20},
+]
+
+function dailyDifficulty(date: string) {
+  return date >= DIFFICULTY_START
+    ? weeklyCurve[new Date(date).getUTCDay()]
+    : undefined
+}
+
+export function difficultyText(date: string) {
+  const difficulty = dailyDifficulty(date)
+  return difficulty ? `${difficulty.day} · ${difficulty.level}` : ''
+}
 
 export type PartType = 'lift' | 'drop' | 'spring' | 'fan' | 'peg'
 export type Cell = {x: number; y: number}
@@ -332,8 +354,10 @@ function dailyTwist(date: string): Twist | undefined {
 export function generatePuzzle(date: string): Puzzle {
   if (!isDateKey(date)) throw new Error('Expected a UTC date (YYYY-MM-DD).')
   const twist = dailyTwist(date)
+  const difficulty = dailyDifficulty(date)
   const roll = seededRandom(`relay-v1:${date}`)
-  const target = roll(5) === 0 ? 3 : 2
+  const legacyTarget = roll(5) === 0 ? 3 : 2
+  const target = difficulty?.parts ?? legacyTarget
   const withBrake = roll(4) !== 0
   const tray =
     twist?.kind === 'short-tray'
@@ -341,12 +365,17 @@ export function generatePuzzle(date: string): Puzzle {
       : partTypes.slice(0, withBrake ? 5 : 4)
 
   let fallback: {puzzle: Puzzle; parts: number} | undefined
-  for (let attempt = 0; attempt < 65; attempt++) {
+  for (let attempt = 0; attempt < (difficulty ? 160 : 65); attempt++) {
     const entry = {row: 2 + roll(4), speed: 1 + roll(2)}
     const layout: Placement[] = []
     if (twist?.kind === 'slick-rails') entry.speed = 2
     const choices = new Set(tray.filter(type => type !== 'peg'))
-    const columns = target === 2 ? [1 + roll(2), 5 + roll(2)] : [1, 4, 7]
+    const columns =
+      target === 1
+        ? [1 + roll(5)]
+        : target === 2
+          ? [1 + roll(2), 5 + roll(2)]
+          : [1, 4, 7]
     let row = entry.row
     let lastColumn = -1
 
@@ -392,18 +421,22 @@ export function generatePuzzle(date: string): Puzzle {
     for (const part of layout) {
       for (let x = part.x + 1; x <= part.x + 2; x++) addPost(x, part.y)
     }
-    for (
-      let i = 0;
-      i < 34 && puzzle.blocks.length < 14 + (target - 2) * 3;
-      i++
-    ) {
-      addPost(1 + roll(COLS - 2), roll(ROWS))
+    if (difficulty) {
+      fillPosts(puzzle, difficulty.posts, roll, addPost)
+    } else {
+      for (
+        let i = 0;
+        i < 34 && puzzle.blocks.length < 14 + (target - 2) * 3;
+        i++
+      ) {
+        addPost(1 + roll(COLS - 2), roll(ROWS))
+      }
     }
 
     // Search for shortcuts. If the full retry budget is spent, the hardest
     // board found still has a verified solution within the tray limit.
     const solution = findSolutions(puzzle)[0]
-    if (!solution) continue
+    if (!solution || (difficulty && solution.length === 0)) continue
     if (
       twist?.kind === 'golden-bell' &&
       !findSolutions({...puzzle, exit: {row: twist.row}, twist: undefined})[0]
@@ -413,7 +446,60 @@ export function generatePuzzle(date: string): Puzzle {
     if (!fallback || solution.length > fallback.parts)
       fallback = {puzzle, parts: solution.length}
   }
-  if (!fallback)
-    throw new Error('Could not verify a playable bench for this date.')
-  return fallback.puzzle
+  if (fallback) return fallback.puzzle
+  if (difficulty)
+    return openRouteFallback(date, twist, tray, difficulty.posts, roll)
+  throw new Error('Could not verify a playable bench for this date.')
+}
+
+function fillPosts(
+  puzzle: Puzzle,
+  count: number,
+  roll: (length: number) => number,
+  addPost: (x: number, y: number) => void,
+) {
+  const pool = Array.from({length: (COLS - 2) * ROWS}, (_, i) => i)
+  while (puzzle.blocks.length < count && pool.length) {
+    const [i] = pool.splice(roll(pool.length), 1)
+    if (i !== undefined)
+      addPost(1 + (i % (COLS - 2)), Math.floor(i / (COLS - 2)))
+  }
+}
+
+// Two opposite ramps from a row next to a golden bell keep both exits open.
+// Other twists can always use a ramp from the middle, even with a draft.
+function openRouteFallback(
+  date: string,
+  twist: Twist | undefined,
+  tray: PartType[],
+  posts: number,
+  roll: (length: number) => number,
+): Puzzle {
+  const bonus = twist?.kind === 'golden-bell' ? twist.row : undefined
+  const y = bonus === undefined ? 3 : bonus + (bonus < ROWS / 2 ? 1 : -1)
+  const type =
+    (twist?.kind === 'short-tray' && twist.part === 'drop') ||
+    (bonus !== undefined && y < bonus)
+      ? 'lift'
+      : 'drop'
+  const row = y + PARTS[type].dy + draftOffset(twist, 0, COLS)
+  const puzzle: Puzzle = {
+    date,
+    entry: {row: y, speed: twist?.kind === 'slick-rails' ? 2 : 1},
+    exit: {row},
+    tray,
+    blocks: [],
+  }
+  if (twist) puzzle.twist = twist
+  const route = new Set<number>()
+  function reserve(part: PartType) {
+    const run = simulate(puzzle, [{x: 0, y, type: part}])
+    for (const step of run.trace) route.add(cellKey(step.x, step.y))
+  }
+  reserve(type)
+  if (bonus !== undefined) reserve(type === 'lift' ? 'drop' : 'lift')
+  fillPosts(puzzle, posts, roll, (x, y) => {
+    if (!route.has(cellKey(x, y))) puzzle.blocks.push({x, y})
+  })
+  return puzzle
 }
