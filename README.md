@@ -2,7 +2,9 @@
 
 Guide a marble to the bell in a daily Reddit puzzle where today’s benches become tomorrow’s community machine.
 
-[Play on Reddit](https://www.reddit.com/r/relay_bench_play/?playtest=relay-bench) · [Devpost](https://devpost.com/software/relay-machine) · [YouTube trailer](https://youtu.be/BGPp-3fMmIo)
+**Play:** [r/relay_bench_play](https://www.reddit.com/r/relay_bench_play/) (a new post opens every day at midnight UTC; open the newest one) · [Demo post](https://www.reddit.com/r/relay_bench_play/comments/1yfimju/relay_machine_2_tue_dec_8/)
+
+[App listing](https://developers.reddit.com/apps/relay-bench) · [Devpost](https://devpost.com/software/relay-machine) · [Trailer](https://youtu.be/BGPp-3fMmIo)
 
 ## How to play
 
