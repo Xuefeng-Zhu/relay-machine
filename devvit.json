@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
-  "name": "APPNAME_TBD",
+  "name": "relay-bench",
   "post": {
     "entrypoints": {
       "default": {
